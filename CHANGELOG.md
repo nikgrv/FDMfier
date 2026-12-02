@@ -2,6 +2,13 @@
 
 Full release notes and installable packages are available on [GitHub Releases](https://github.com/nikgrv/FDMfier/releases).
 
+## 1.1.2
+
+- Smoothed layer profiles on sloped surfaces.
+- Added angle-based shading to preserve crisp corners.
+
+[Read the 1.1.2 release notes](docs/releases/1.1.2.md).
+
 ## 1.1.1
 
 - Rebuilt the preview solver to generate a render-ready mesh in one step, replacing the bake and fusion workflow.

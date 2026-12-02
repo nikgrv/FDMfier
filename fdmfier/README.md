@@ -9,7 +9,7 @@ controls the layer reveal and imperfections on that surface.
 
 ## Install
 
-Requires Blender 5.2 or later. See the 1.1.1 release notes for runtime testing.
+Requires Blender 5.2 or later. See the release notes for runtime testing.
 Intel Macs require a custom Blender build with Python 3.13.
 
 1. In Blender, open **Edit → Preferences → Add-ons**.
@@ -66,7 +66,7 @@ Use **View → Frame Selected** for a closer look.
 - When supports are enabled, **Overhang Angle** measures the minimum angle
   from vertical. Horizontal undersides are 90°. Tree branches share trunks
   that taper gradually toward the bed and widen as they carry more tips.
-- Regenerate earlier previews to use Joined Profiles and its reveal slider.
+- Regenerate existing previews to update their layer profiles and shading.
 
 This is a visual FDM replica for closed mesh solids, including meshes with holes
 through the solid and disconnected shells. Features thinner than the extrusion
@@ -84,7 +84,7 @@ From the workspace root, using Blender 5.2 or later as `blender`:
 ```sh
 blender -b --command extension build --source-dir ./fdmfier --output-dir . --split-platforms
 export BLENDER_USER_RESOURCES="$(mktemp -d)"
-blender -b --command extension install-file -r user_default -e ./FDMfier-1.1.1-macos_arm64.zip
+blender -b --command extension install-file -r user_default -e ./FDMfier-1.1.2-macos_arm64.zip
 blender -b --python-exit-code 1 --python tests/smoke.py
 ```
 

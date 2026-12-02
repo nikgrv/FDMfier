@@ -5,8 +5,8 @@
 2. Set the print options and click **Generate**. The render-ready preview
    appears in place with the source hidden.
 3. Use **Visible Layers** or **Imperfections** to adjust the preview live.
-   Use **Regenerate** after changing print settings or updating a preview
-   made before 1.1.1.
+   Use **Regenerate** after changing print settings or updating an existing
+   preview after upgrading FDMfier.
 4. Assign materials in **Material Properties** and render the preview directly.
    **Remove Preview** restores the source.
 
@@ -71,7 +71,7 @@ From the workspace root, using Blender 5.2 or later as `blender`:
 ```sh
 blender -b --command extension build --source-dir ./fdmfier --output-dir . --split-platforms
 export BLENDER_USER_RESOURCES="$(mktemp -d)"
-blender -b --command extension install-file -r user_default -e ./FDMfier-1.1.1-macos_arm64.zip
+blender -b --command extension install-file -r user_default -e ./FDMfier-1.1.2-macos_arm64.zip
 blender -b --python-exit-code 1 --python tests/smoke.py
 blender -b --python-exit-code 1 --python tests/infill.py
 blender -b --python-exit-code 1 --python tests/solid.py

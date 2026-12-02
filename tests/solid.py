@@ -2,6 +2,7 @@
 
 import importlib
 from collections import defaultdict
+from math import radians
 
 import bmesh
 import bpy
@@ -57,6 +58,13 @@ def check(density, skins):
         bm.from_mesh(mesh)
         assert all(edge.is_manifold and edge.is_contiguous for edge in bm.edges)
         assert bm.calc_volume(signed=True) > 0
+        # Use only edges between smooth faces so flat reveal caps cannot
+        # satisfy the check on their own.
+        angles = [(edge.calc_face_angle(), edge.smooth) for edge in bm.edges
+                  if all(face.smooth for face in edge.link_faces)]
+        assert any(angle > radians(60) and not smooth for angle, smooth in angles)
+        assert any(radians(5) < angle < radians(30) and smooth for angle, smooth in angles)
+        assert all(not smooth for angle, smooth in angles if angle > radians(46))
     finally:
         bm.free()
 
@@ -121,6 +129,29 @@ for wall_count in (1, 2, 3):
     thicknesses.append(hits[1].x - hits[0].x)
     assert bpy.ops.fdm_print.remove() == {"FINISHED"}
 assert thicknesses[0] < thicknesses[1] < thicknesses[2]
+
+# A 45-degree prism exposes the joins between layers. Probe through the
+# transition where three vertical strips used to interrupt the slope.
+mesh = bpy.data.meshes.new("45 degree profile")
+mesh.from_pydata([(-1, -1, 0), (1, -1, 0), (-1, -1, 2),
+                  (-1, 1, 0), (1, 1, 0), (-1, 1, 2)], [],
+                 [(0, 1, 2), (3, 5, 4), (0, 3, 4, 1), (1, 4, 5, 2), (2, 5, 3, 0)])
+source = bpy.data.objects.new(mesh.name, mesh)
+bpy.context.collection.objects.link(source)
+bpy.context.view_layer.objects.active = source
+source.select_set(True)
+source.fdm_print.size = 12
+source.fdm_print.density = 15
+assert bpy.ops.fdm_print.generate() == {"FINISHED"}
+live = bpy.context.object
+graph = bpy.context.evaluated_depsgraph_get()
+tree = BVHTree.FromObject(live, graph)
+pitch = source.fdm_print.layer_height * source.dimensions.x / source.fdm_print.size
+for layer in (10, 21, 30):
+    for phase in (-0.15, -0.05, 0.05):
+        location, normal, *_ = tree.ray_cast(Vector((2, 0.113, (layer + phase) * pitch)), Vector((-1, 0, 0)))
+        assert location is not None and normal.z > 0.5, (layer, phase, normal)
+assert bpy.ops.fdm_print.remove() == {"FINISHED"}
 
 # A closed, sub-extrusion-width footing should neither vanish below a
 # wider body nor be discarded as a detached infill island.

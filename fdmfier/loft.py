@@ -6,7 +6,7 @@
 from array import array
 from collections import defaultdict
 from itertools import chain
-from math import cos, floor, hypot, isqrt, pi, sin, sqrt
+from math import cos, floor, hypot, isqrt, pi, radians, sin, sqrt
 
 import bpy
 import numpy as np
@@ -252,12 +252,12 @@ def cap_section(section, ids, z, surface, anchors):
 
 def reveal_nodes(layers):
     group = next((group for group in bpy.data.node_groups
-                  if group.get("fdm_joined_reveal") == layers and group.get("fdm_reveal_version") == 2), None)
+                  if group.get("fdm_joined_reveal") == layers and group.get("fdm_reveal_version") == 3), None)
     if group is not None:
         return group
     group = bpy.data.node_groups.new(f"FDMfier Reveal · {layers} layers", "GeometryNodeTree")
     group["fdm_joined_reveal"] = layers
-    group["fdm_reveal_version"] = 2
+    group["fdm_reveal_version"] = 3
     for direction in ("INPUT", "OUTPUT"):
         group.interface.new_socket(name="Geometry", in_out=direction, socket_type="NodeSocketGeometry")
     visible = group.interface.new_socket(name="Visible Layers", in_out="INPUT", socket_type="NodeSocketInt")
@@ -346,6 +346,16 @@ def reveal_nodes(layers):
     group.links.new(geometry, deform.inputs["Geometry"])
     group.links.new(offset.outputs[0], deform.inputs["Offset"])
     geometry = switch("GEOMETRY", scalar("GREATER_THAN", strength, 0), geometry, deform.outputs["Geometry"])
+
+    # Classify the visible, deformed mesh after removing unused reveal caps.
+    angle = group.nodes.new("GeometryNodeInputMeshEdgeAngle").outputs["Unsigned Angle"]
+    shade = group.nodes.new("GeometryNodeSetShadeSmooth")
+    shade.domain = "EDGE"
+    shade.inputs["Shade Smooth"].default_value = False
+    group.links.new(geometry, shade.inputs["Geometry"])
+    group.links.new(scalar("GREATER_THAN", angle, radians(45)), shade.inputs["Selection"])
+    geometry = shade.outputs["Geometry"]
+
     for name in (LAYER_ATTRIBUTE, MASK_ATTRIBUTE, DROOP_ATTRIBUTE):
         strip = group.nodes.new("GeometryNodeRemoveAttribute")
         strip.inputs["Name"].default_value = name
@@ -441,7 +451,7 @@ def bridge(a, b, a_ids, b_ids, surface, limit):
     return True
 
 
-def stitch(a, b, a_ids, b_ids, lower_z, upper_z, surface, anchors):
+def stitch(a, b, a_ids, b_ids, lower_z, upper_z, surface, anchors, roundover_limit):
     """Split crossing rims and slope the open area between the two profiles."""
     regions = (a, b)
     coords = []
@@ -492,12 +502,42 @@ def stitch(a, b, a_ids, b_ids, lower_z, upper_z, surface, anchors):
                 side = edge_sides[edge_index]
                 sides[u] |= side
                 sides[v] |= side
-    # Points shared by crossing rims keep one height. Other rim points sit
-    # closer to their original section, turning the former shelf into a ramp.
+    # Bend the existing side strips into the ramp where the lower and
+    # upper rims run next to each other. Leave crossings and isolated caps
+    # in place so split vertices still meet and real shelf ends stay sharp.
+    roundovers = {}
+    limit_sq = roundover_limit ** 2
+    for cap in caps:
+        for i, index in enumerate(cap):
+            side = sides[index]
+            if side not in (1, 2):
+                continue
+            opposing = [points[j] for j in (cap[i - 1], cap[(i + 1) % 3]) if sides[j] == 3 - side]
+            if not opposing:
+                continue
+            point = points[index]
+            target = opposing[0]
+            delta = opposing[-1] - target
+            if (length_sq := delta.length_squared) > 0:
+                t = (point - target).dot(delta) / length_sq
+                target = target + min(1, max(0, t)) * delta
+            shift = target - point
+            distance_sq = shift.length_squared
+            if distance_sq < roundovers.get(index, (limit_sq, None))[0]:
+                roundovers[index] = distance_sq, shift
+
     phases = (0.5, 0.18, 0.82, 0.5)
 
     def join_vertex(index):
-        return surface.point(points[index], lower_z + phases[sides[index]] * (upper_z - lower_z), anchors)
+        point = points[index]
+        vertex = surface.point(point, lower_z + phases[sides[index]] * (upper_z - lower_z), anchors)
+        if index in roundovers:
+            # Preserve the original anchor and imperfection masks.
+            distance_sq, shift = roundovers[index]
+            shift *= 0.20 * (1 - distance_sq / limit_sq)
+            surface.mesh.points[3 * vertex] += shift.x * surface.scale
+            surface.mesh.points[3 * vertex + 1] += shift.y * surface.scale
+        return vertex
 
     plane_ids = [-1] * len(points)
     for index in sorted(used):
@@ -688,7 +728,7 @@ def loft_sections(surface, width, height, count, profile, joins, unsupported, st
             ids = [[surface.point(point, z, protection) for point in ring] for ring in section]
             if not bridge(prior, section, prior_ids, ids, surface, width * 0.30):
                 stitch(prior, section, prior_ids, ids, prior_height, z, surface,
-                       Region(slicer.polygon_op(prior_anchors + anchors)))
+                       Region(slicer.polygon_op(prior_anchors + anchors)), width)
             if cut:
                 cap_section(section, ids, z, surface, protection)
             prior, prior_ids, prior_height, prior_anchors = section, ids, z, anchors

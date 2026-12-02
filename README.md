@@ -19,14 +19,14 @@ FDMfier makes a closed mesh look like it came off an FDM printer. Set the layer
 height, walls, and infill, then add supports or a little stringing. Generate
 creates a render-ready preview at the source model’s size and position.
 
-[Read the 1.1.1 release notes](docs/releases/1.1.1.md).
+[Read the 1.1.2 release notes](docs/releases/1.1.2.md).
 
 ## Download
 
 Requires **Blender 5.2 LTS or later**. Choose the unified ZIP or a platform ZIP
 from the latest release. [GitHub Releases](https://github.com/nikgrv/FDMfier/releases/latest)
 
-| Platform | ZIP suffix | Blender’s Python version in 1.1.1 |
+| Platform | ZIP suffix | Blender’s Python version |
 | --- | --- | --- |
 | Apple Silicon | `macos_arm64.zip` | 3.13 |
 | Windows x64 | `windows_x64.zip` | 3.13 |
@@ -43,7 +43,7 @@ from the latest release. [GitHub Releases](https://github.com/nikgrv/FDMfier/rel
 2. Set the layer height, wall count, and infill, then click **Generate**. The
    result is ready to render in place, and the source object is hidden.
 3. Adjust **Visible Layers** or **Imperfections** live. To change slicing
-   settings or update a preview made before 1.1.1, click **Regenerate**.
+   settings or update an existing preview after upgrading, click **Regenerate**.
 4. Assign materials to the preview in **Material Properties**. **Remove
    Preview** restores the source.
 
