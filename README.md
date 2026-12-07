@@ -11,9 +11,9 @@ FDM print previews for Blender, with visible layers, patterned infill, and adjus
 
 **[Download the latest release](https://github.com/nikgrv/FDMfier/releases/latest)** · **[Blender Extensions](https://extensions.blender.org/add-ons/fdmfier/)** · **[Usage guide](docs/USAGE.md)** · **[Changelog](CHANGELOG.md)**
 
-</div>
+<img src="docs/images/benchy-animation.gif" alt="Animated layer reveal of a Benchy print preview" width="500">
 
-![Blue Benchy rendered with FDMfier, showing rounded layer lines and a patterned top surface](docs/images/benchy_blue_100.png)
+</div>
 
 FDMfier makes a closed mesh look like it came off an FDM printer. Set the layer
 height, walls, and infill, then add supports or a little stringing. Generate
@@ -49,6 +49,19 @@ from the latest release. [GitHub Releases](https://github.com/nikgrv/FDMfier/rel
 
 [Full usage guide](docs/USAGE.md)
 
+## Print examples
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/benchy_green.png" alt="Green Benchy with regular layer lines" width="100%"></td>
+<td width="50%"><img src="docs/images/benchy_green_imp.png" alt="Green Benchy with visible print imperfections" width="100%"></td>
+</tr>
+<tr>
+<td>Imperfections off</td>
+<td>Imperfections on</td>
+</tr>
+</table>
+
 ## Infill and surface patterns
 
 Choose each surface pattern independently, then regenerate the preview.
@@ -81,16 +94,7 @@ update immediately. Default settings use **0.30 mm layers**, **two wall lines**,
 
 ## Materials and translucency
 
-<table>
-<tr>
-<td width="50%"><img src="docs/images/benchy_transparent_100.png" alt="Translucent Benchy with visible FDM layers" width="100%"></td>
-<td width="50%"><img src="docs/images/benchy_blue_100_imp.png" alt="Blue Benchy with stringing and other print imperfections" width="100%"></td>
-</tr>
-<tr>
-<td>Translucent material</td>
-<td>Adjustable print imperfections</td>
-</tr>
-</table>
+![Translucent Benchy with visible FDM layers](docs/images/benchy_transparent_100.png)
 
 Generation connects neighboring extrusions into a continuous shell with
 rounded layer ridges. The selected wall count sets the shell thickness, while
