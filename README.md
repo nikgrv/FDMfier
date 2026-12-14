@@ -119,15 +119,24 @@ about **61% less time**.
 
 In a separate [1.2.0 benchmark](docs/releases/1.2.0.md), generating a 70 mm Gyroid Benchy took **92 seconds**, down from **138 seconds** in 1.1.3.
 
-## Roadmap
+## Performance improvements
 
-- [ ] Test the current release on Windows, Linux, and Intel Mac builds.
-- [ ] Add easier controls for print animations.
-- [ ] Expand infill and surface pattern options further.
-- [x] Speed up preview generation. [Benchy comparison](#performance-comparison)
-- [x] Support Blender 5.2 LTS.
-- [x] Confirm an earlier release works on Windows x64 with Blender 5.2.
-- [x] Add Gyroid, Cubic, Cross 3D, Adaptive Cubic, and more surface patterns.
+FDMfier 1.2.0 uses NumPy to speed up preview generation. The default **10 profile samples** preserve rounded layer lines and fused walls for translucent renders. For complex models, choose **4 (Draft)** or **7 (Balanced)** under **Performance → Profile Samples** to generate a smaller mesh.
+
+| Approach | Benchy generation time | What we learned |
+| --- | ---: | --- |
+| Python solver in 1.1.3 | 138.2 s | Baseline for the experiments. |
+| NumPy batching | 97.2 s | Substantial speedup with identical mesh output using Blender's bundled NumPy. |
+| Shapely for point-in-polygon checks | 94.7 s | Faster individual checks, with little effect on total generation time. |
+| SciPy for connected components | 84.2 s | Faster graph processing, with an Apple Silicon ZIP of about 20 MB. |
+| NumPy connected components in 1.2.0 | 91.7 s | Improved on NumPy batching while keeping the Apple Silicon ZIP at about 312 KiB. |
+| Compiled solver prototype | 82.5 s | Fastest in the Benchy tests. |
+
+Local tests used Blender 5.3.1 on Apple Silicon and a 70 mm Benchy with 15% Gyroid infill, two walls and 10 profile samples. Timings cover generation only. Most experiments had one Benchy run per build, so small differences may vary between runs. Mesh buffers matched across the tested builds at these settings.
+
+The Blender Extensions release keeps FDMfier’s own code in Python. It uses NumPy bundled with Blender and ships pyclipper as an unmodified PyPI wheel.
+
+Have an idea for making generation faster or using less memory? Feel free to suggest an approach or share a benchmark in [GitHub Issues](https://github.com/nikgrv/FDMfier/issues).
 
 [Usage and build instructions](docs/USAGE.md) · [Release history](CHANGELOG.md) · [Report an issue](https://github.com/nikgrv/FDMfier/issues)
 
