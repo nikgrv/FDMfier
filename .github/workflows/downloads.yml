@@ -1,0 +1,35 @@
+name: Blender Extensions downloads
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '27 8 * * *'
+permissions:
+  contents: write
+concurrency: blender-downloads
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Refresh the badge when the download count changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --max-time 30 --retry 2 https://extensions.blender.org/add-ons/fdmfier/ -o listing.html
+          count=$(python3 - <<'PY'
+          import re
+          from pathlib import Path
+          match = re.search(r'Downloads\s*</dt>\s*<dd>\s*([0-9,]+)\s*</dd>', Path('listing.html').read_text())
+          if not match:
+              raise SystemExit('Could not read Blender Extensions downloads')
+          print(int(match[1].replace(',', '')))
+          PY
+          )
+          api="repos/$GITHUB_REPOSITORY/contents/downloads.json"
+          current=$(gh api "$api?ref=badges")
+          next=$(printf '{"downloads":%s}\n' "$count" | base64 -w0)
+          if [[ "$next" != "$(jq -r .content <<< "$current" | tr -d '\n')" ]]; then
+            gh api --method PUT "$api" -f branch=badges -f message="Refresh Blender download count" \
+              -f sha="$(jq -r .sha <<< "$current")" -f content="$next" --silent
+          fi
