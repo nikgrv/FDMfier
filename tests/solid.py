@@ -6,6 +6,7 @@ from math import radians
 
 import bmesh
 import bpy
+import numpy as np
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
@@ -29,6 +30,23 @@ def check_indexed_polygon():
 
 
 check_indexed_polygon()
+
+
+def check_section_mask():
+    # Horizontal edges, an angled hole, shared query rows and a separate island.
+    rings = [
+        [(-12, -10), (12, -10), (12, 10), (-12, 10)],
+        [(-6, 0), (0, 6), (6, 0), (0, -6)],
+        [(16, -4), (20, -4), (20, 4), (16, 4)],
+    ]
+    region = addon.loft.Region(rings)
+    points = np.array([(x, y) for y in range(-12, 13) for x in range(-14, 23)], dtype=np.int64)
+    hits = region.contains_many(points)
+    assert np.array_equal(hits, [region.contains(point) for point in points.tolist()])
+
+
+if hasattr(addon.loft.Region, "contains_many"):
+    check_section_mask()
 
 
 def crossings(tree, origin, direction):

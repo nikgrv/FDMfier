@@ -2,7 +2,7 @@
 
 # FDMfier
 
-FDM print previews for Blender, with visible layers, patterned infill, and adjustable imperfections.
+Turn a Blender mesh into a render-ready FDM print with rounded layer lines, patterned infill and adjustable imperfections.
 
 [![Latest release](https://img.shields.io/github/v/release/nikgrv/FDMfier?label=release&color=2563eb)](https://github.com/nikgrv/FDMfier/releases/latest)
 [![Blender 5.2 or later](https://img.shields.io/badge/Blender-5.2%2B-e87d0d?logo=blender&logoColor=white)](#download)
@@ -19,7 +19,7 @@ FDMfier makes a closed mesh look like it came off an FDM printer. Set the layer
 height, walls, and infill, then add supports or a little stringing. Generate
 creates a render-ready preview at the source model’s size and position.
 
-[Read the 1.1.2 release notes](docs/releases/1.1.2.md).
+[Read what’s new in 1.2.0](docs/releases/1.2.0.md).
 
 ## Download
 
@@ -86,10 +86,12 @@ construction, so its paths can differ from Cura’s.
 | Supports | Standard or Tree, an overhang angle threshold, and Build Plate Only |
 | Bed adhesion | Skirt loops and offset, or brim width |
 | Live preview | Visible Layers and Imperfections in viewport and render |
+| Performance | Profile Samples · 4 for Draft, 7 for Balanced, 10 for the original detail (default) |
 | Preparation | Lay on Selected Face, Auto Orient, a vertex estimate, and Repair / Remesh Copy |
 
 Slicing changes take effect on **Regenerate**. Live Geometry Nodes controls
-update immediately. Default settings use **0.30 mm layers**, **two wall lines**,
+update immediately. Default settings use a **70 mm simulated print size**,
+**0.30 mm layers**, **two wall lines**,
 **15% Grid infill**, and **four top and bottom layers**.
 
 ## Materials and translucency
@@ -110,9 +112,11 @@ usage guide for thin features, support coverage, and geometry limits.
 
 ![Side-by-side translucent Benchy renders and timings for FDMfier 1.0.9 and 1.1.1](docs/images/benchy-performance-comparison.jpg)
 
-In this Benchy test, processing dropped from **9m 58s to 1m 59s** and rendering
+In the 1.0.9 to 1.1.1 comparison above, processing dropped from **9m 58s to 1m 59s** and rendering
 from **9m 42s to 5m 40s**. Total time dropped from **19m 40s to 7m 39s**,
 about **61% less time**.
+
+In a separate [1.2.0 benchmark](docs/releases/1.2.0.md), generating a 70 mm Gyroid Benchy took **92 seconds**, down from **138 seconds** in 1.1.3.
 
 ## Roadmap
 
@@ -126,4 +130,10 @@ about **61% less time**.
 
 [Usage and build instructions](docs/USAGE.md) · [Release history](CHANGELOG.md) · [Report an issue](https://github.com/nikgrv/FDMfier/issues)
 
+## Credits
+
 Made by **Nikita Goryainov — nik.grv**. Licensed under **GPL-3.0-or-later**.
+
+Thanks to [@wonderrozz-coder](https://github.com/wonderrozz-coder) for diagnosing and testing the [Linux Python 3.14 installation fix](https://github.com/nikgrv/FDMfier/issues/1).
+
+FDMfier uses [NumPy](https://numpy.org/) bundled with Blender for mesh generation and [pyclipper](https://github.com/fonttools/pyclipper) for polygon clipping and offsets.

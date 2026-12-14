@@ -1,29 +1,32 @@
 # FDMfier
 
-**Developer** Nikita Goryainov - nik.grv
-**Version** 1.0.10
-**Category** Modeling
-**Compatibility** Requires Blender 5.2 LTS or later. Version 1.0.10 was tested with Blender 5.3 on Apple Silicon. An earlier release was tested with Blender 5.2 on Windows x64. Runtime testing of 1.0.10 on Windows, Linux, and Intel Mac builds is pending. Intel Macs require a custom Blender build with Python 3.13.
-**License** GPL-3.0-or-later
+- **Developer** Nikita Goryainov - nik.grv
+- **Version** 1.2.0
+- **Category** Modeling
+- **Compatibility** Blender 5.2 or later. The Linux x64 package includes wheels for Python 3.13 and 3.14.
+- **License** GPL-3.0-or-later
 
 ## Short description
 
-Give your Blender models the look of an FDM print, with visible layer lines, patterned infill, and a little stringing if you want it.
+Turn a Blender mesh into an FDM print preview with rounded layer lines, patterned infill, and adjustable imperfections.
 
 ## Overview
 
-Start with a solid mesh and choose how you want the print to look. Set the layer height, walls, and infill, pick a pattern for the top and bottom, and add standard or tree supports if the model calls for them. You can add a skirt or brim and limit supports to the build plate.
+Set the layer height, wall count, and infill, then generate a mesh ready to render. The preview keeps rounded layer lines and patterned surfaces, with air gaps between sparse infill tracks. Neighboring wall lines join into a continuous shell for translucent renders.
 
-Reveal the print a layer at a time to see what’s inside. Adjust seams, stringing, layer drift, and overhang droop live, then bake the visible layers to an editable mesh. For a translucent material, **Fuse for Translucency** joins overlapping beads while keeping the layer ridges, top pattern, and gaps in sparse infill. The sidebar also has tools to repair a mesh and orient it for the preview.
+Choose separate patterns for the top and bottom, add Standard or Tree supports, and include a skirt or brim. **Visible Layers** exposes a cross-section of the print. **Imperfections** adds surface variation, stringing, and overhang sag, with an optional vertex-group mask.
 
-Version 1.0.10 adds Gyroid, Cubic, Cross 3D, and Adaptive Cubic infill, plus Hilbert Curve, Archimedean Chords, and Octagram Spiral for the top and bottom surfaces. Adaptive Cubic uses smaller cells near model surfaces and larger cells inside. Cross 3D uses FDMfier’s own fractal construction.
+For complex models, open **Performance → Profile Samples**. Choose **4** for a quick draft, **7** for balanced detail or **10** for the default profile. Lower settings reduce mesh size while keeping the layer height and wall count.
 
-FDMfier is made for Blender renders. Use a dedicated slicer to prepare a print and export G-code.
+## How to use
 
-Open the 3D Viewport sidebar with **N**, select **FDMfier**, and click **Generate** with a solid mesh selected.
+1. In Object Mode, select a closed mesh. Press **N** in the 3D Viewport and open the **FDMfier** tab.
+2. Set the print options and click **Generate**. The render-ready preview appears in place with the source hidden.
+3. Adjust **Visible Layers** and **Imperfections** live. Click **Regenerate** after changing print settings or updating an older preview.
+4. Assign materials in **Material Properties** and render the preview directly. Standard and Tree supports use a separate material slot. **Remove Preview** restores the source.
 
 ## Submission
 
-Build with `blender --command extension build --source-dir ./fdmfier --split-platforms`. Upload the Windows x64, Linux x64, Apple Silicon, and Intel Mac ZIPs individually under version 1.0.10 of the same Blender Extensions listing. Each ZIP includes its platform’s `pyclipper` wheel and license notices. The extension runs offline. The package ID is `FDMfier`.
+Build with `blender --command extension build --source-dir ./fdmfier --split-platforms`. Upload the four platform ZIPs individually under version 1.2.0. Each package bundles the matching pyclipper wheel or wheels and license notices. FDMfier runs offline.
 
-Suggested image caption: Fused print with a concentric top pattern, rounded layer ridges, and a first-layer brim.
+Suggested image caption — Print preview with a concentric top pattern, rounded layer ridges, and a first-layer brim.

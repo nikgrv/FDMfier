@@ -2,6 +2,18 @@
 
 Full release notes and installable packages are available on [GitHub Releases](https://github.com/nikgrv/FDMfier/releases).
 
+## 1.2.0
+
+- Faster preview generation with the same default layer detail and fused walls.
+- Choose **4** (Draft), **7** (Balanced) or **10** (Default) under **Performance → Profile Samples**. Click **Regenerate** to apply the change.
+- The panel shows one estimate for layers and vertices.
+
+[Read the 1.2.0 release notes](docs/releases/1.2.0.md).
+
+## 1.1.3
+
+- Changed the default simulated print size to 70 mm.
+
 ## 1.1.2
 
 - Smoothed layer profiles on sloped surfaces.

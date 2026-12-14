@@ -15,6 +15,7 @@ from mathutils.bvhtree import BVHTree
 from mathutils.geometry import barycentric_transform, delaunay_2d_cdt
 
 from . import slicer
+from .regions import region_states
 from .preview import integer_attribute
 from .solid import SurfaceMesh
 
@@ -80,6 +81,11 @@ class Region:
     """Query protected areas without testing distant contours at each vertex."""
 
     def __init__(self, rings):
+        self.rings = rings
+        self.global_rings = None
+
+    def _index(self):
+        rings = self.rings
         self.global_rings = []
         for ring in rings:
             bounds = slicer.bounds([ring])
@@ -103,7 +109,50 @@ class Region:
                             self.tiles[i, j].append(item)
             self.global_rings = large
 
+    def contains_many(self, xy):
+        """Classify points in a section using integer horizontal ray crossings."""
+        if not self.rings:
+            return np.zeros(len(xy), dtype=bool)
+        if len(xy) < 128:
+            return self._scalar_hits(xy)
+
+        # Search the sorted rows once per edge. Skip edges that cannot touch
+        # a query row, and bound temporary memory for dense parallel hatching.
+        edges = np.asarray(list(chain.from_iterable(self.rings)), dtype=np.int64)
+        ends = np.cumsum([len(ring) for ring in self.rings]) - 1
+        following = np.roll(edges, -1, axis=0)
+        following[ends] = edges[np.r_[0, ends[:-1] + 1]]
+        order = xy[:, 1].argsort()
+        rows = xy[order, 1]
+        low = rows.searchsorted(np.minimum(edges[:, 1], following[:, 1]))
+        high = rows.searchsorted(np.maximum(edges[:, 1], following[:, 1]), side="right")
+        counts = high - low
+        total = int(counts.sum())
+        if total > 250_000:
+            return self._scalar_hits(xy)
+
+        edge_ids = np.repeat(np.arange(len(edges)), counts)
+        offsets = np.repeat(low - (counts.cumsum() - counts), counts)
+        point_ids = order[offsets + np.arange(total)]
+        x, y = xy[point_ids].T
+        ax, ay = edges[edge_ids].T
+        bx, by = following[edge_ids].T
+        cross = (bx - ax) * (y - ay) - (by - ay) * (x - ax)
+        on_edge = (cross == 0) & (x >= np.minimum(ax, bx)) & (x <= np.maximum(ax, bx))
+        # Include the lower endpoint only, so shared vertices count once.
+        upward = (cross > 0) & (y < by)
+        downward = (cross < 0) & (y < ay)
+        winding = np.bincount(point_ids[upward], minlength=len(xy))
+        winding -= np.bincount(point_ids[downward], minlength=len(xy))
+        winding[point_ids[on_edge]] = 1
+        return winding != 0
+
+    def _scalar_hits(self, xy):
+        return np.fromiter(map(self.contains, xy.tolist()), dtype=bool, count=len(xy))
+
     def contains(self, point):
+        if self.global_rings is None:
+            self._index()
         x, y = point
         winding = 0
         candidates = self.global_rings
@@ -160,6 +209,32 @@ class Surface:
             self.mesh.mask.append(round(100 * self.weight((xy[0] / slicer.SCALE, xy[1] / slicer.SCALE, z / slicer.SCALE))))
         return vertex
 
+    def add_points(self, xy, z, anchors):
+        """Append one section in contour order. Keep float64 until the mesh write."""
+        start = len(self.mesh.points) // 3
+        xyz = np.empty((len(xy), 3), dtype=np.float64)
+        xyz[:, :2] = xy
+        xyz[:, 2] = z
+        planar = np.rint(xyz[:, :2]).astype(np.int64)
+        protected = anchors.contains_many(planar)
+        droop = np.zeros(len(protected), dtype=bool)
+        if self.unsupported is not None:
+            droop[protected] = self.unsupported.contains_many(planar[protected])
+        self.mesh.anchors.frombytes(protected.tobytes())
+        self.mesh.droop.frombytes(droop.tobytes())
+        if self.mask_tree is not None:
+            self.mesh.mask.extend(round(100 * self.weight(point)) for point in (xyz / slicer.SCALE).tolist())
+        self.mesh.points.frombytes((xyz * self.scale).astype(np.float32).tobytes())
+        return start
+
+    def add_triangles(self, faces, *, cap=False):
+        if not len(faces):
+            return
+        starts = np.arange(len(faces), dtype=np.int32) * 3 + len(self.mesh.corners)
+        self.mesh.starts.frombytes(starts.tobytes())
+        self.mesh.corners.frombytes(np.asarray(faces, dtype=np.int32).tobytes())
+        self.mesh.face_layers.frombytes(np.full(len(faces), -self.layer if cap else self.layer, np.int32).tobytes())
+
     def face(self, vertices, *, cap=False):
         mesh = self.mesh
         mesh.starts.append(len(mesh.corners))
@@ -183,7 +258,7 @@ class Surface:
                       + len(mesh.corners) * mesh.corners.itemsize + len(mesh.starts) * mesh.starts.itemsize
                       + len(mesh.face_layers) * mesh.face_layers.itemsize + len(mesh.droop) + len(mesh.mask))
         if bytes_used > MAX_MESH_BYTES:
-            raise slicer.SliceError("Joined Profiles exceeds the mesh memory budget at these print settings.")
+            raise slicer.SliceError("Mesh memory budget exceeded. Try fewer Profile Samples under Performance.")
 
 
 def triangulate_regions(coords, edges, edge_sides):
@@ -201,6 +276,11 @@ def triangulate_regions(coords, edges, edge_sides):
     # Using the source face IDs returned by CDT misclassifies some very thin
     # triangles where rims almost coincide. Propagating the two inside bits
     # across the constrained edges gives the same boundary to caps and strips.
+    if len(triangles) >= 512:
+        states = region_states(triangles, npoints, crossings)
+        if states is not None:
+            return points, segments, triangles, originals, origins, states
+
     open_edges = {}
     # The low two bits store which rims the edge crosses.
     neighbors = [[] for _ in triangles]
@@ -239,6 +319,10 @@ def cap_section(section, ids, z, surface, anchors):
     if not edges:
         return
     points, _, triangles, originals, _, states = triangulate_regions(coords, edges, [1] * len(edges))
+    if len(triangles) >= 128 and all(originals):
+        vertices = np.asarray([vertex_ids[ids[0]] for ids in originals], dtype=np.int32)
+        surface.add_triangles(vertices[np.asarray(triangles)[np.asarray(states) == 1]], cap=True)
+        return
     cap_ids = {}
     for triangle, state in zip(triangles, states):
         if state != 1:
@@ -451,6 +535,45 @@ def bridge(a, b, a_ids, b_ids, surface, limit):
     return True
 
 
+def rim_shifts(points, caps, sides, limit_sq):
+    """Project each rim vertex onto the nearest opposing edge of its cap."""
+    shifts = np.zeros_like(points)
+    if not len(caps):
+        return shifts
+    centers = caps.ravel()
+    previous = caps[:, [2, 0, 1]].ravel()
+    following = caps[:, [1, 2, 0]].ravel()
+    side = sides[centers]
+    left = sides[previous] == 3 - side
+    right = sides[following] == 3 - side
+    valid = ((side == 1) | (side == 2)) & (left | right)
+    indices = centers[valid]
+    if not len(indices):
+        return shifts
+    start = points[np.where(left, previous, following)[valid]]
+    end = points[np.where(right, following, previous)[valid]]
+    delta = end - start
+    offset = points[indices] - start
+    # Match mathutils.Vector: single precision products, double precision sum.
+    length_sq = np.sum(delta * delta, axis=1, dtype=np.float64)
+    projection = np.sum(offset * delta, axis=1, dtype=np.float64)
+    np.divide(projection, length_sq, out=projection, where=length_sq > 0)
+    nearest = start + np.clip(projection, 0, 1).astype(np.float32)[:, None] * delta
+    shift = nearest - points[indices]
+    distances = np.sum(shift * shift, axis=1, dtype=np.float64)
+
+    # The first candidate wins ties, in the original order of the cap faces.
+    best = np.full(len(points), limit_sq, dtype=np.float64)
+    np.minimum.at(best, indices, distances)
+    winners = np.flatnonzero((distances == best[indices]) & (distances < limit_sq))
+    selected = np.full(len(points), len(indices), dtype=np.intp)
+    np.minimum.at(selected, indices[winners], winners)
+    keep = selected < len(indices)
+    factor = (0.20 * (1 - best[keep] / limit_sq)).astype(np.float32)
+    shifts[keep] = shift[selected[keep]] * factor[:, None]
+    return shifts
+
+
 def stitch(a, b, a_ids, b_ids, lower_z, upper_z, surface, anchors, roundover_limit):
     """Split crossing rims and slope the open area between the two profiles."""
     regions = (a, b)
@@ -505,45 +628,28 @@ def stitch(a, b, a_ids, b_ids, lower_z, upper_z, surface, anchors, roundover_lim
     # Bend the existing side strips into the ramp where the lower and
     # upper rims run next to each other. Leave crossings and isolated caps
     # in place so split vertices still meet and real shelf ends stay sharp.
-    roundovers = {}
-    limit_sq = roundover_limit ** 2
-    for cap in caps:
-        for i, index in enumerate(cap):
-            side = sides[index]
-            if side not in (1, 2):
-                continue
-            opposing = [points[j] for j in (cap[i - 1], cap[(i + 1) % 3]) if sides[j] == 3 - side]
-            if not opposing:
-                continue
-            point = points[index]
-            target = opposing[0]
-            delta = opposing[-1] - target
-            if (length_sq := delta.length_squared) > 0:
-                t = (point - target).dot(delta) / length_sq
-                target = target + min(1, max(0, t)) * delta
-            shift = target - point
-            distance_sq = shift.length_squared
-            if distance_sq < roundovers.get(index, (limit_sq, None))[0]:
-                roundovers[index] = distance_sq, shift
-
-    phases = (0.5, 0.18, 0.82, 0.5)
+    xy = np.asarray([point[:] for point in points], dtype=np.float32).reshape(-1, 2)
+    triangles = np.asarray(caps, dtype=np.int32).reshape(-1, 3)
+    side_ids = np.asarray(sides, dtype=np.int8)
+    shifts = rim_shifts(xy, triangles, side_ids, roundover_limit ** 2)
+    phases = np.array([0.5, 0.18, 0.82, 0.5])
+    heights = lower_z + phases[side_ids] * (upper_z - lower_z)
 
     def join_vertex(index):
-        point = points[index]
-        vertex = surface.point(point, lower_z + phases[sides[index]] * (upper_z - lower_z), anchors)
-        if index in roundovers:
-            # Preserve the original anchor and imperfection masks.
-            distance_sq, shift = roundovers[index]
-            shift *= 0.20 * (1 - distance_sq / limit_sq)
-            surface.mesh.points[3 * vertex] += shift.x * surface.scale
-            surface.mesh.points[3 * vertex + 1] += shift.y * surface.scale
-        return vertex
+        # Vertices introduced by a collapsed CDT edge may be missing from used.
+        return surface.point(points[index], heights[index].item(), anchors)
 
-    plane_ids = [-1] * len(points)
-    for index in sorted(used):
-        plane_ids[index] = join_vertex(index)
-    for cap in caps:
-        surface.face(tuple(plane_ids[i] for i in cap))
+    plane_ids = np.full(len(points), -1, dtype=np.int32)
+    if used:
+        indices = np.asarray(sorted(used), dtype=np.intp)
+        start = surface.add_points(xy[indices], heights[indices], anchors)
+        plane_ids[indices] = np.arange(start, start + len(indices), dtype=np.int32)
+        # Shift after evaluating the masks at the unrounded boundary.
+        positions = np.frombuffer(surface.mesh.points, dtype=np.float32, offset=start * 12).reshape(-1, 3)
+        positions[:, :2] += shifts[indices].astype(np.float64) * surface.scale
+        del positions
+        surface.add_triangles(plane_ids[triangles])
+    plane_ids = plane_ids.tolist()
 
     lower_faces = defaultdict(list)
     cursor = 0
@@ -595,6 +701,8 @@ def stitch(a, b, a_ids, b_ids, lower_z, upper_z, surface, anchors, roundover_lim
 
 
 def footprint(paths, band, skin, thin, relative, width, exposed):
+    if abs(relative) >= 0.72:
+        return [], []
     offsets = defaultdict(lambda: slicer.clip.PyclipperOffset(2, max(1, width * 0.004)))
     for path in paths:
         if path.feature == slicer.INFILL and path.sparse:
@@ -675,9 +783,10 @@ def generate_steps(vertices, triangles, settings, mm_per_unit):
         return footprint(by_layer[nearby], bands.get(nearby, ()), skins.get(nearby, ()),
                          thin_sections.get(nearby, ()), relative, width, exposed)
 
+    samples = int(getattr(settings, "profile_samples", PROFILE_SAMPLES))
     support_share = 0.012 if supports else 0
     yield from loft_sections(surface, width, height, layers, model_section, joins, unsupported,
-                             0.95, 0.039 - support_share)
+                             0.95, 0.039 - support_share, samples)
     for path in paths:
         if path.feature == slicer.WEB:
             add_strand(surface, path, width, height)
@@ -694,16 +803,16 @@ def generate_steps(vertices, triangles, settings, mm_per_unit):
             return area, area
 
         yield from loft_sections(surface, width, height, support_top, support_section, {}, {},
-                                 0.989 - support_share, support_share)
+                                 0.989 - support_share, support_share, samples)
     if not surface.mesh.starts:
         raise slicer.SliceError("The print settings produced no continuous surface.")
     return surface.mesh, layers, narrow
 
 
-def loft_sections(surface, width, height, count, profile, joins, unsupported, start, share):
+def loft_sections(surface, width, height, count, profile, joins, unsupported, start, share, samples):
     prior, prior_ids, prior_height, prior_anchors = [], [], -height, []
     layers = surface.layer_stride - 1
-    profile_samples = tuple((i + 0.37) / PROFILE_SAMPLES - 0.5 for i in range(PROFILE_SAMPLES))
+    profile_samples = tuple((i + 0.37) / samples - 0.5 for i in range(samples))
     for index in range(-1, count + 1):
         unsupported_rings = unsupported.get(min(layers - 1, max(0, index)))
         surface.unsupported = Region(unsupported_rings) if unsupported_rings else None
@@ -725,7 +834,15 @@ def loft_sections(surface, width, height, count, profile, joins, unsupported, st
             cut = sample == 0 and 0 < index < layers
             surface.layer = min(layers, max(1, index if cut else index + 1))
             protection = Region(anchors)
-            ids = [[surface.point(point, z, protection) for point in ring] for ring in section]
+            size = sum(map(len, section))
+            if size >= 128:
+                first = surface.add_points(list(chain.from_iterable(section)), z, protection)
+                ids = []
+                for ring in section:
+                    ids.append(list(range(first, first + len(ring))))
+                    first += len(ring)
+            else:
+                ids = [[surface.point(point, z, protection) for point in ring] for ring in section]
             if not bridge(prior, section, prior_ids, ids, surface, width * 0.30):
                 stitch(prior, section, prior_ids, ids, prior_height, z, surface,
                        Region(slicer.polygon_op(prior_anchors + anchors)), width)

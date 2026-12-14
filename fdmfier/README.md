@@ -25,8 +25,12 @@ Use **View → Frame Selected** for a closer look.
 ## Use
 
 - **Simulated Print Size** sets the longest dimension used to calculate slicing
-  detail in millimeters. The finished preview is scaled back to the source's
+  detail and defaults to 70 mm. The finished preview is scaled back to the source's
   scene size. World Z is the build direction.
+- **Performance → Profile Samples** sets how many cross-sections shape each bead.
+  Choose **4** for a draft, **7** for balanced detail, or **10** for the default
+  profile. Lower values make smaller meshes while preserving wall count and layer
+  height. Click **Regenerate** to apply the change.
 - In Edit Mode, select a flat face or coplanar faces on the outside of the
   source mesh and click **Lay on Selected Face** to put them at world Z = 0.
   It uses the edit mesh before modifiers. **Auto Orient** is available in
@@ -84,7 +88,7 @@ From the workspace root, using Blender 5.2 or later as `blender`:
 ```sh
 blender -b --command extension build --source-dir ./fdmfier --output-dir . --split-platforms
 export BLENDER_USER_RESOURCES="$(mktemp -d)"
-blender -b --command extension install-file -r user_default -e ./FDMfier-1.1.2-macos_arm64.zip
+blender -b --command extension install-file -r user_default -e ./FDMfier-1.2.0-macos_arm64.zip
 blender -b --python-exit-code 1 --python tests/smoke.py
 ```
 

@@ -21,7 +21,7 @@ SETTING_NAMES = (
     "size", "layer_height", "width", "walls", "skins", "density",
     "pattern", "supports", "skirt", "skirt_loops", "skirt_offset", "brim", "brim_width",
     "bottom_layers", "top_pattern", "bottom_pattern", "support_angle",
-    "build_plate_only", "support_spacing", "weight_group", "invert_weight_group",
+    "build_plate_only", "support_spacing", "weight_group", "invert_weight_group", "profile_samples",
 )
 LIVE = ("Visible Layers", "Imperfections")
 SKIN_PATTERNS = (
@@ -54,7 +54,18 @@ def draw_generation_progress(self, context):
 
 
 class FDMSettings(PropertyGroup):
-    size: FloatProperty(name="Simulated Print Size (mm)", description="Longest dimension used for slicing detail. The preview matches the source size in the scene", default=100, min=1, max=1000)
+    profile_samples: EnumProperty(
+        name="Profile Samples",
+        description="Cross-sections used to shape each layer bead. Lower values generate less geometry, "
+                    "use less mesh memory, and can make curved profiles more faceted. Regenerate to apply",
+        items=(
+            ("4", "4", "Draft. Four cross-sections per layer. Smallest mesh and coarsest bead profile"),
+            ("7", "7", "Balanced. Seven cross-sections per layer. Reduces mesh size with more profile detail than four"),
+            ("10", "10", "Default. Ten cross-sections per layer. Smoothest bead profile and largest mesh"),
+        ),
+        default="10",
+    )
+    size: FloatProperty(name="Simulated Print Size (mm)", description="Longest dimension used for slicing detail. The preview matches the source size in the scene", default=70, min=1, max=1000)
     layer_height: FloatProperty(name="Layer Height (mm)", default=0.30, min=0.03, max=5, precision=3)
     width: FloatProperty(name="Extrusion Width (mm)", default=0.45, min=0.05, max=10, precision=3)
     walls: IntProperty(name="Wall Lines", default=2, min=1, max=12)
@@ -537,7 +548,7 @@ def estimate_vertices(source, settings):
     support_points = layers * x * y / max(width * 6, 2, settings.support_spacing) ** 2 * 3 if settings.supports != "OFF" else 0
     skirt_points = 4 * settings.skirt_loops if settings.skirt else 0
     brim_points = 4 * ceil(settings.brim_width / width) if settings.brim else 0
-    return layers, round(loft.PROFILE_SAMPLES * (wall_points + fill_points + support_points + skirt_points + brim_points))
+    return layers, round(int(settings.profile_samples) * (wall_points + fill_points + support_points + skirt_points + brim_points))
 
 
 def orientation_source(context):
@@ -655,6 +666,10 @@ class FDM_PT_preview(Panel):
         mask.prop_search(settings, "weight_group", source, "vertex_groups", text="Imperfection Mask")
         if settings.weight_group:
             mask.prop(settings, "invert_weight_group", text="", icon="ARROW_LEFTRIGHT", toggle=True)
+        header, body = layout.panel("FDM_PERFORMANCE", default_closed=True)
+        header.label(text="Performance")
+        if body:
+            body.row(align=True).prop(settings, "profile_samples", expand=True)
         estimate = estimate_vertices(source, settings)
         if estimate:
             layers, vertices = estimate

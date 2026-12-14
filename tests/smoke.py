@@ -102,6 +102,7 @@ def coordinates(obj):
 
 
 cube = bpy.context.object
+assert cube.fdm_print.size == 70
 assert math.isclose(cube.fdm_print.layer_height, 0.30, abs_tol=1e-7)
 assert cube.fdm_print.density == 15
 original = coordinates(cube)
