@@ -126,10 +126,10 @@ FDMfier 1.2.0 uses NumPy to speed up preview generation. The default **10 profil
 | Approach | Benchy generation time | What we learned |
 | --- | ---: | --- |
 | Python solver in 1.1.3 | 138.2 s | Baseline for the experiments. |
+| **NumPy connected components (Current)** | 91.7 s | Improved on NumPy batching while keeping the Apple Silicon ZIP at about 312 KiB. |
 | NumPy batching | 97.2 s | Substantial speedup with identical mesh output using Blender's bundled NumPy. |
 | Shapely for point-in-polygon checks | 94.7 s | Faster individual checks, with little effect on total generation time. |
 | SciPy for connected components | 84.2 s | Faster graph processing, with an Apple Silicon ZIP of about 20 MB. |
-| NumPy connected components in 1.2.0 | 91.7 s | Improved on NumPy batching while keeping the Apple Silicon ZIP at about 312 KiB. |
 | Compiled solver prototype | 82.5 s | Fastest in the Benchy tests. |
 
 Local tests used Blender 5.3.1 on Apple Silicon and a 70 mm Benchy with 15% Gyroid infill, two walls and 10 profile samples. Timings cover generation only. Most experiments had one Benchy run per build, so small differences may vary between runs. Mesh buffers matched across the tested builds at these settings.
