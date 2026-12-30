@@ -2,6 +2,15 @@
 
 Full release notes and installable packages are available on [GitHub Releases](https://github.com/nikgrv/FDMfier/releases).
 
+## 1.3.0
+
+- Inspect a closed range of layers and preview adaptive or weight-painted layer heights.
+- Transfer face materials and choose from five editable filament shaders.
+- Place seams and tune six print imperfections independently.
+- Preserve concentric rings during cleanup and adjust Adaptive Cubic cell sizes on smaller prints.
+
+[Read the 1.3.0 release notes](docs/releases/1.3.0.md).
+
 ## 1.2.0
 
 - Faster preview generation with the same default layer detail and fused walls.
@@ -72,3 +81,4 @@ Tested with Blender 5.3 on Apple Silicon. Windows, Linux, and Intel Mac runtime 
 - Added live layer reveal, seams, and adjustable imperfections.
 - Added orientation tools, repair copies, editable mesh baking, and Fuse for Translucency.
 - Tested the initial release on Apple Silicon.
+

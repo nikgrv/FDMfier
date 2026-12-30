@@ -15,15 +15,17 @@ from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, Po
 from bpy.types import Operator, Panel, PropertyGroup
 from mathutils import Matrix, Vector
 
-from . import loft, orientation, preview, slicer, solid
+from mathutils.bvhtree import BVHTree
+from . import filaments, heights, loft, orientation, preview, slicer, solid
 
 SETTING_NAMES = (
-    "size", "layer_height", "width", "walls", "skins", "density",
+    "height_mode", "detail_group", "seam_mode", "seam_group", "seam_size", "transfer_materials",
+    "size", "layer_height", "width", "walls", "skins", "density", "adaptivity",
     "pattern", "supports", "skirt", "skirt_loops", "skirt_offset", "brim", "brim_width",
     "bottom_layers", "top_pattern", "bottom_pattern", "support_angle",
     "build_plate_only", "support_spacing", "weight_group", "invert_weight_group", "profile_samples",
 )
-LIVE = ("Visible Layers", "Imperfections")
+LIVE = ("First Layer", "Visible Layers", "Imperfections")
 SKIN_PATTERNS = (
     ("LINES", "Alternating Lines", "Change hatch direction each layer"),
     ("PARALLEL", "Parallel Lines", "Keep one hatch direction across layers"),
@@ -53,7 +55,28 @@ def draw_generation_progress(self, context):
         row.progress(factor=factor, type="BAR", text=f"FDMfier {factor:.0%}")
 
 
+def invalidate_layer_preview(settings, context):
+    if heights.showing(settings.id_data):
+        heights.clear()
+
+
 class FDMSettings(PropertyGroup):
+    transfer_materials: BoolProperty(name="Transfer Face Materials", default=True,
+        description="Assign each generated face the nearest source triangle's material")
+    height_mode: EnumProperty(name="Layer Mode", update=invalidate_layer_preview, items=(
+        ("FIXED", "Fixed", "Uniform thickness"),
+        ("PAINT", "Weight Paint", "High weights give thinner layers"),
+        ("AUTO", "Adaptive", "Use finer layers on shallow slopes")))
+    detail_group: bpy.props.StringProperty(name="Layer Detail", update=invalidate_layer_preview)
+    seam_mode: EnumProperty(name="Seam Mode", default="PAINTED", items=(
+        ("OFF", "Off", "Smooth perimeter without a raised join"),
+        ("ALIGNED", "Aligned", "Stack joins on the right side of each contour"),
+        ("REAR", "Rear", "Put joins toward the back of the bed (+Y)"),
+        ("RANDOM", "Random", "Scatter joins reproducibly along each perimeter"),
+        ("PAINTED", "Painted", "Use the strongest vertex weight, or leave empty for no seam")))
+    seam_size: FloatProperty(name="Seam Size", default=0.32, min=0, max=0.6,
+                             description="Raised join radius as a fraction of extrusion width")
+    seam_group: bpy.props.StringProperty(name="Seam")
     profile_samples: EnumProperty(
         name="Profile Samples",
         description="Cross-sections used to shape each layer bead. Lower values generate less geometry, "
@@ -65,8 +88,8 @@ class FDMSettings(PropertyGroup):
         ),
         default="10",
     )
-    size: FloatProperty(name="Simulated Print Size (mm)", description="Longest dimension used for slicing detail. The preview matches the source size in the scene", default=70, min=1, max=1000)
-    layer_height: FloatProperty(name="Layer Height (mm)", default=0.30, min=0.03, max=5, precision=3)
+    size: FloatProperty(name="Simulated Print Size (mm)", description="Longest dimension used for slicing detail. The preview matches the source size in the scene", default=70, min=1, max=1000, update=invalidate_layer_preview)
+    layer_height: FloatProperty(name="Layer Height (mm)", default=0.30, min=0.03, max=5, precision=3, update=invalidate_layer_preview)
     width: FloatProperty(name="Extrusion Width (mm)", default=0.45, min=0.05, max=10, precision=3)
     walls: IntProperty(name="Wall Lines", default=2, min=1, max=12)
     skins: IntProperty(name="Top Layers", default=4, min=0, max=30)
@@ -84,6 +107,10 @@ class FDMSettings(PropertyGroup):
     )
     build_plate_only: BoolProperty(
         name="Build Plate Only", description="Generate only supports rooted on the build plate"
+    )
+    adaptivity: FloatProperty(
+        name="Adaptivity", subtype="FACTOR", default=0.75, min=0, max=1,
+        description="Increase interior cell size while retaining fine cells near surfaces. Zero uses uniform Cubic",
     )
     density: FloatProperty(name="Infill (%)", default=15, min=0, max=100, precision=1)
     pattern: EnumProperty(name="Infill Pattern", items=(
@@ -146,6 +173,21 @@ def evaluated_input(context, source, settings):
             raise slicer.SliceError("The selected imperfection vertex group no longer exists.")
         weights = ([next((item.weight for item in vertex.groups if item.group == group.index), 0.0)
                     for vertex in mesh.vertices] if group else None)
+        groups = {}
+        if getattr(settings, "height_mode", "") == "PAINT":
+            groups["detail"] = settings.detail_group
+        if getattr(settings, "seam_mode", "") == "PAINTED" and settings.seam_group:
+            groups["seam"] = settings.seam_group
+        group_values = {}
+        for key, name in groups.items():
+            mask = source.vertex_groups.get(name)
+            if mask is None:
+                raise slicer.SliceError(f"Choose a valid {key} vertex group.")
+            group_values[key] = [next((item.weight for item in v.groups if item.group == mask.index), 0)
+                                 for v in mesh.vertices]
+        if getattr(settings, "transfer_materials", False) and len(evaluated.material_slots) > 1:
+            settings.palette = [slot.material for slot in evaluated.material_slots]
+            settings.triangle_slots = [t.material_index for t in mesh.loop_triangles]
     finally:
         evaluated.to_mesh_clear()
 
@@ -171,17 +213,34 @@ def evaluated_input(context, source, settings):
             vertices.append(point)
         remap[i] = lookup[key]
     faces, incidence = [], {}
-    for triangle in triangles:
+    slots = []
+    for number, triangle in enumerate(triangles):
         face = tuple(remap[i] for i in triangle)
         if len(set(face)) < 3:
             continue
         faces.append(face)
+        if getattr(settings, "palette", None):
+            slots.append(settings.triangle_slots[number])
         for a, b in zip(face, (*face[1:], face[0])):
             edge = (min(a, b), max(a, b))
             incidence[edge] = incidence.get(edge, 0) + 1
     if not faces or any(count != 2 for count in incidence.values()):
         raise slicer.SliceError("The evaluated mesh has open or non-manifold edges. Close holes and merge overlaps first.")
 
+    if slots:
+        local = [Vector(v) / scale for v in vertices]
+        settings.material_tree = BVHTree.FromPolygons(local, faces, all_triangles=True)
+        settings.material_indices = slots
+    for key, values in group_values.items():
+        welded = [0.0] * len(vertices)
+        for i, j in remap.items():
+            welded[j] = max(welded[j], values[i])
+        if key == "seam":
+            settings.seam = heights.Seam(vertices, faces, welded)
+        else:
+            settings.detail_weights = welded
+    if getattr(settings, "height_mode", "FIXED") != "FIXED":
+        settings.layer_edges = heights.schedule(vertices, faces, settings)
     if weights is not None:
         welded_weights = [0.0] * len(vertices)
         for i, j in remap.items():
@@ -206,16 +265,47 @@ def hide_previous_bakes(view_layer, source):
             obj.hide_render = True
 
 
-def set_preview_materials(obj, source, previous, support_start):
+def set_preview_materials(obj, source, previous, support_start, settings):
+    if getattr(settings, "palette", None):
+        for i, material in enumerate(settings.palette):
+            key = f"fdm_original_slot_{i}"
+            if material:
+                obj[key] = material
+            if (previous and previous.get("fdm_transferred") and i < len(previous.material_slots)
+                    and previous.get(key) == material and i != previous.get("fdm_support_index", -1)):
+                prior = previous.material_slots[i].material
+                if filaments.filament_node(prior):
+                    material = prior
+            obj.data.materials.append(material)
+        end = len(obj.data.polygons) if support_start is None else support_start
+        indices = np.empty(len(obj.data.polygons), dtype=np.int32)
+        for i in range(end):
+            triangle = settings.material_tree.find_nearest(obj.data.polygons[i].center)[2]
+            indices[i] = settings.material_indices[triangle]
+        if support_start is not None:
+            slot = len(settings.palette)
+            prior = previous.get("fdm_support_index", 1) if previous else 1
+            support = None
+            if previous and previous.get("fdm_support_slot") and prior < len(previous.material_slots):
+                support = previous.material_slots[prior].material
+            obj.data.materials.append(support)
+            obj["fdm_support_slot"] = True
+            obj["fdm_support_index"] = slot
+            indices[end:] = slot
+        obj["fdm_transferred"] = True
+        obj.data.polygons.foreach_set("material_index", indices)
+        return
     body = source.active_material
     support = None
     support_selected = False
     if previous is not None:
         had_support = bool(previous.get("fdm_support_slot")) and len(previous.material_slots) > 1
-        support_selected = had_support and previous.active_material_index == 1
+        slot = previous.get("fdm_support_index", 1)
+        had_support = had_support and slot < len(previous.material_slots)
+        support_selected = had_support and previous.active_material_index == slot
         body = previous.material_slots[0].material if support_selected else previous.active_material
         if had_support:
-            support = previous.material_slots[1].material
+            support = previous.material_slots[slot].material
     if body is not None or support_start is not None:
         obj.data.materials.append(body)
     if support_start is not None:
@@ -231,11 +321,18 @@ def publish(context, source, settings, result, mm_per_unit, location):
     layers, narrow = result[-2:]
     previous = existing_preview(context.scene, source)
     visible = layers
+    first = 1
     imperfections = 0.0
+    effects = loft.EFFECTS.copy()
     if previous is not None:
         modifier = node_modifier(previous)
         if modifier:
             ids = preview.sockets(modifier.node_group)
+            for name in effects:
+                if name in ids:
+                    effects[name] = getattr(modifier.properties.inputs, ids[name]).value
+            if "First Layer" in ids:
+                first = min(layers, getattr(modifier.properties.inputs, ids["First Layer"]).value)
             if "Visible Layers" in ids:
                 prior = getattr(modifier.properties.inputs, ids["Visible Layers"]).value
                 if prior < previous["fdm_layers"]:
@@ -245,6 +342,11 @@ def publish(context, source, settings, result, mm_per_unit, location):
     mesh = bpy.data.meshes.new("FDM joined profiles")
     try:
         result[0].write(mesh)
+        z = np.asarray(result[0].points)[2::3].astype(np.float64) * mm_per_unit
+        edges = getattr(settings, "layer_edges", None)
+        coordinate = np.interp(z, edges, np.arange(len(edges))) if edges else z / settings.layer_height
+        attribute = mesh.attributes.new("fdm_layer_coordinate", "FLOAT", "POINT")
+        attribute.data.foreach_set("value", coordinate.astype(np.float32))
     except Exception:
         bpy.data.meshes.remove(mesh)
         raise
@@ -257,16 +359,18 @@ def publish(context, source, settings, result, mm_per_unit, location):
         obj.location = location
         obj["fdm_preview"] = True
         obj["fdm_layers"] = layers
-        set_preview_materials(obj, source, previous, result[0].support_start)
+        set_preview_materials(obj, source, previous, result[0].support_start, settings)
         obj.fdm_print.source = source
         for name in SETTING_NAMES:
             setattr(obj.fdm_print, name, getattr(settings, name))
         modifier = obj.modifiers.new("FDMfier", "NODES")
         modifier.node_group = loft.reveal_nodes(layers)
         sockets = preview.sockets(modifier.node_group)
-        for name, value in (("Visible Layers", visible), ("Imperfections", imperfections),
+        for name, value in (("First Layer", first), ("Visible Layers", visible), ("Imperfections", imperfections),
                             ("Extrusion Width", settings.width / mm_per_unit),
                             ("Layer Height", settings.layer_height / mm_per_unit)):
+            getattr(modifier.properties.inputs, sockets[name]).value = value
+        for name, value in effects.items():
             getattr(modifier.properties.inputs, sockets[name]).value = value
         cleanup = obj.modifiers.new("Remove detached infill", "NODES")
         cleanup.node_group = solid.cleanup_nodes()
@@ -293,6 +397,7 @@ def publish(context, source, settings, result, mm_per_unit, location):
         obj.select_set(True)
         context.view_layer.objects.active = obj
         hide_source(context, source)
+        filaments.show_material_colors(context)
     source.pop("fdm_needs_repair", None)
     source.pop("fdm_orientation_dirty", None)
     return layers, narrow
@@ -314,6 +419,8 @@ class FDM_OT_generate(Operator):
         self.prepare_snapshot(context)
 
     def prepare_snapshot(self, context):
+        if heights.showing(self.source):
+            heights.clear()
         if context.scene != self.scene or self.scene.objects.get(self.source.name) != self.source:
             raise slicer.SliceError("The source object or scene changed before generation.")
         self.settings = SimpleNamespace(**{name: getattr(self.source.fdm_print, name)
@@ -419,6 +526,37 @@ def hide_source(context, source):
     if source.name in context.view_layer.objects:
         source.hide_set(True)
     source.hide_render = True
+
+
+class FDM_OT_toggle_preview(Operator):
+    bl_idname = "fdm_print.toggle_preview"
+    bl_label = "Toggle Generated Model"
+    bl_description = "Switch between the generated model and source in the viewport and render"
+    bl_options = {"UNDO"}
+
+    def execute(self, context):
+        source = active_source(context)
+        obj = existing_preview(context.scene, source) if source else None
+        if JOB or not obj:
+            return {"CANCELLED"}
+        objects = context.view_layer.objects
+        if source.name not in objects or obj.name not in objects:
+            self.report({"WARNING"}, "Include both objects in the current view layer.")
+            return {"CANCELLED"}
+        target, current = (obj, source) if obj.hide_get() else (source, obj)
+        target.hide_set(False)
+        if not target.visible_get():
+            target.hide_set(True)
+            self.report({"WARNING"}, "Check collection visibility and Local View.")
+            return {"CANCELLED"}
+        if heights.showing(source):
+            heights.clear()
+        current.select_set(False)
+        hide_source(context, current)
+        target.hide_render = False
+        target.select_set(True)
+        objects.active = target
+        return {"FINISHED"}
 
 
 class FDM_OT_remove(Operator):
@@ -607,6 +745,36 @@ class FDM_OT_auto_orient(Operator):
         return orient(context, self, source, lambda: orientation.auto_plane(context, source))
 
 
+class FDM_OT_adaptive(Operator):
+    bl_idname = "fdm_print.adaptive"
+    bl_label = "Adaptive Layer Height"
+    bl_description = "Show or hide the layer contours for the selected layer mode"
+
+    def execute(self, context):
+        source = active_source(context)
+        if not source or JOB:
+            return {"CANCELLED"}
+        settings = source.fdm_print
+        if heights.showing(source):
+            heights.clear()
+        elif settings.height_mode == "FIXED":
+            return {"CANCELLED"}
+        else:
+            config = SimpleNamespace(size=settings.size, layer_height=settings.layer_height,
+                                     height_mode=settings.height_mode, detail_group=settings.detail_group)
+            heights.clear()
+            try:
+                vertices, faces, scale, origin = evaluated_input(context, source, config)
+                heights.preview(vertices, faces, config.layer_edges, settings.layer_height, scale, origin, source)
+            except (ValueError, RuntimeError) as error:
+                self.report({"ERROR"}, str(error))
+                return {"CANCELLED"}
+            self.report({"INFO"}, f"{len(config.layer_edges) - 1} proposed layers")
+        if context.area:
+            context.area.tag_redraw()
+        return {"FINISHED"}
+
+
 class FDM_PT_preview(Panel):
     bl_label = "FDMfier"
     bl_idname = "FDM_PT_print_preview"
@@ -633,13 +801,30 @@ class FDM_PT_preview(Panel):
             return
         settings = source.fdm_print
         obj = existing_preview(context.scene, source)
+        layout.use_property_split = True
+        layout.use_property_decorate = False
+        if obj and JOB is None and obj.name in context.view_layer.objects:
+            if not obj.hide_get():
+                self.draw_generated(obj)
+                return
+            layout.operator("fdm_print.toggle_preview", text="Show Generated Model", icon="HIDE_OFF")
         layout.operator("fdm_print.auto_orient")
         if source.get("fdm_orientation_dirty") and obj:
             layout.label(text="Orientation changed. Regenerate preview.", icon="INFO")
-        layout.use_property_split = True
-        layout.use_property_decorate = False
-        for name in ("size", "layer_height", "width", "walls"):
+        for name in ("size", "layer_height", "walls"):
             layout.prop(settings, name)
+        layout.prop(settings, "height_mode")
+        if settings.height_mode == "PAINT":
+            layout.prop_search(settings, "detail_group", source, "vertex_groups")
+            layout.label(text="Higher weights make thinner layers")
+        if settings.height_mode != "FIXED":
+            previewing = heights.showing(source)
+            label = "Preview Painted Layers" if settings.height_mode == "PAINT" else "Preview Adaptive Layer Height"
+            row = layout.row()
+            row.enabled = JOB is None
+            row.operator("fdm_print.adaptive", text="Hide Layer Preview" if previewing else label, depress=previewing)
+            if previewing:
+                layout.label(text="Blue = coarse • Red = fine")
         layout.label(text=f"Nominal wall thickness  {settings.width * settings.walls:.2f} mm")
         surfaces = layout.box()
         surfaces.label(text="Top and Bottom Surfaces")
@@ -666,12 +851,22 @@ class FDM_PT_preview(Panel):
         mask.prop_search(settings, "weight_group", source, "vertex_groups", text="Imperfection Mask")
         if settings.weight_group:
             mask.prop(settings, "invert_weight_group", text="", icon="ARROW_LEFTRIGHT", toggle=True)
-        header, body = layout.panel("FDM_PERFORMANCE", default_closed=True)
-        header.label(text="Performance")
-        if body:
+        header, body = layout.panel("FDM_ADVANCED", default_closed=True)
+        header.label(text="Advanced")
+        if body is not None:
+            body.prop(settings, "width")
+            if settings.pattern == "ADAPTIVE_CUBIC" and 0 < settings.density < 100:
+                body.prop(settings, "adaptivity", slider=True)
+            body.prop(settings, "transfer_materials")
+            body.prop(settings, "seam_mode")
+            if settings.seam_mode == "PAINTED":
+                body.prop_search(settings, "seam_group", source, "vertex_groups", text="Seam Group")
+            if settings.seam_mode != "OFF":
+                body.prop(settings, "seam_size", slider=True)
+            body.label(text="Performance • Profile Samples")
             body.row(align=True).prop(settings, "profile_samples", expand=True)
         estimate = estimate_vertices(source, settings)
-        if estimate:
+        if estimate and settings.height_mode == "FIXED":
             layers, vertices = estimate
             layout.label(text=f"Est. {layers:,} layers • ~{vertices:,} vertices")
         if source.get("fdm_needs_repair"):
@@ -682,37 +877,73 @@ class FDM_PT_preview(Panel):
             row.operator("fdm_print.generate", text="Regenerate" if obj else "Generate")
             if obj:
                 row.operator("fdm_print.remove")
-        if obj:
-            box = layout.box()
-            box.label(text=f"{obj['fdm_layers']} generated layers")
-            modifier = node_modifier(obj)
-            if modifier:
-                ids = preview.sockets(modifier.node_group)
-                for name in (name for name in LIVE if name in ids):
-                    box.prop(getattr(modifier.properties.inputs, ids[name]), "value",
-                             text=name, slider=True)
+
+    def draw_generated(self, obj):
+        layout = self.layout
+        layout.operator("fdm_print.toggle_preview", text="Hide Generated Model", icon="HIDE_ON")
+        filaments.draw(layout, obj)
+        box = layout.box()
+        box.label(text=f"{obj['fdm_layers']} generated layers")
+        modifier = node_modifier(obj)
+        if modifier:
+            ids = preview.sockets(modifier.node_group)
+            for name in (name for name in LIVE if name in ids):
+                box.prop(getattr(modifier.properties.inputs, ids[name]), "value",
+                         text="Last Layer" if name == "Visible Layers" else name, slider=True)
+            if "Stringing" in ids:
+                header, more = layout.panel("FDM_IMPERFECTIONS_MORE", default_closed=True)
+                header.label(text="More Imperfections")
+                if more:
+                    for name in loft.EFFECTS:
+                        more.prop(getattr(modifier.properties.inputs, ids[name]), "value",
+                                  text=name, slider=True)
+            else:
+                layout.label(text="Regenerate for individual effects", icon="INFO")
+        layout.operator("fdm_print.remove")
 
 
+# An in-place extension upgrade can retain the previous operator class.
+if not hasattr(filaments, "sync_filament_colors"):
+    from importlib import reload
+    reload(filaments)
 
-CLASSES = (FDMSettings, FDM_OT_generate, FDM_OT_remove, FDM_OT_repair, FDM_OT_lay_on_face, FDM_OT_auto_orient, FDM_PT_preview)
+CLASSES = (FDMSettings, FDM_OT_toggle_preview, filaments.FDM_OT_filament, FDM_OT_adaptive, FDM_OT_generate, FDM_OT_remove, FDM_OT_repair, FDM_OT_lay_on_face, FDM_OT_auto_orient, FDM_PT_preview)
 
 
 @persistent
 def cancel_generation_on_load(_):
+    heights.clear()
     if JOB is not None:
         JOB.cancel(bpy.context)
 
 
+def refresh_layer_modules():
+    # Blender can retain submodules when replacing an enabled extension ZIP.
+    from importlib import reload
+    from inspect import signature
+
+    if "edges" not in signature(slicer.section_steps).parameters:
+        reload(slicer)
+        reload(loft)
+    if not hasattr(heights, "xray_enabled"):
+        heights.clear()
+        reload(heights)
+
+
 def register():
+    refresh_layer_modules()
     for cls in CLASSES:
         bpy.utils.register_class(cls)
     bpy.types.Object.fdm_print = PointerProperty(type=FDMSettings)
+    bpy.app.handlers.depsgraph_update_post.append(filaments.sync_filament_colors)
     bpy.app.handlers.load_pre.append(cancel_generation_on_load)
     bpy.types.STATUSBAR_HT_header.append(draw_generation_progress)
 
 
 def unregister():
+    heights.clear()
     bpy.types.STATUSBAR_HT_header.remove(draw_generation_progress)
+    bpy.app.handlers.depsgraph_update_post.remove(filaments.sync_filament_colors)
     bpy.app.handlers.load_pre.remove(cancel_generation_on_load)
     if JOB is not None:
         JOB.cancel(bpy.context)

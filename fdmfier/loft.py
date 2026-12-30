@@ -334,14 +334,24 @@ def cap_section(section, ids, z, surface, anchors):
         surface.face(tuple(cap_ids[i] for i in triangle), cap=True)
 
 
+EFFECTS = {
+    "Surface Variation": 1.0,
+    "Stringing": 1.0,
+    "Droop": 1.0,
+    "Z Banding": 0.35,
+    "Elephant's Foot": 0.45,
+    "Under-Extrusion": 0.3,
+}
+
+
 def reveal_nodes(layers):
     group = next((group for group in bpy.data.node_groups
-                  if group.get("fdm_joined_reveal") == layers and group.get("fdm_reveal_version") == 3), None)
+                  if group.get("fdm_joined_reveal") == layers and group.get("fdm_reveal_version") == 5), None)
     if group is not None:
         return group
     group = bpy.data.node_groups.new(f"FDMfier Reveal · {layers} layers", "GeometryNodeTree")
     group["fdm_joined_reveal"] = layers
-    group["fdm_reveal_version"] = 3
+    group["fdm_reveal_version"] = 5
     for direction in ("INPUT", "OUTPUT"):
         group.interface.new_socket(name="Geometry", in_out=direction, socket_type="NodeSocketGeometry")
     visible = group.interface.new_socket(name="Visible Layers", in_out="INPUT", socket_type="NodeSocketInt")
@@ -352,6 +362,12 @@ def reveal_nodes(layers):
     for name in ("Extrusion Width", "Layer Height"):
         socket = group.interface.new_socket(name=name, in_out="INPUT", socket_type="NodeSocketFloat")
         socket.hide_in_modifier = True
+    lower = group.interface.new_socket(name="First Layer", in_out="INPUT", socket_type="NodeSocketInt")
+    lower.min_value, lower.max_value, lower.default_value = 1, layers, 1
+    for name, default in EFFECTS.items():
+        socket = group.interface.new_socket(name=name, in_out="INPUT", socket_type="NodeSocketFloat")
+        socket.subtype = "FACTOR"
+        socket.min_value, socket.max_value, socket.default_value = 0, 1, default
     source = group.nodes.new("NodeGroupInput")
     output = group.nodes.new("NodeGroupOutput")
     value = source.outputs["Visible Layers"]
@@ -391,16 +407,27 @@ def reveal_nodes(layers):
     stride = layers + 1
     face_layer = scalar("FLOORED_MODULO", layer, stride)
     threshold = scalar("FLOOR", scalar("DIVIDE", layer, stride), 0)
-    above_strength = scalar("GREATER_THAN", threshold, scalar("MULTIPLY", strength, 100))
+    stringing = scalar("MULTIPLY", strength, source.outputs["Stringing"])
+    above_strength = scalar("GREATER_THAN", threshold, scalar("MULTIPLY", stringing, 100))
     above_height = compare("GREATER_THAN", face_layer, value)
     hide_uncapped = scalar("MAXIMUM", above_height, above_strength)
     hide_cap = compare("NOT_EQUAL", layer, scalar("MULTIPLY", value, -1))
+    first = source.outputs["First Layer"]
+    below = compare("LESS_THAN", face_layer, first)
+    hide_uncapped = scalar("MAXIMUM", hide_uncapped, below)
+    # Reuse the preceding layer's top cap with reversed winding.
+    bottom = compare("EQUAL", layer, scalar("SUBTRACT", 1, first))
+    hide_cap = scalar("MINIMUM", hide_cap, scalar("SUBTRACT", 1, bottom))
     hidden = switch("BOOLEAN", compare("LESS_THAN", layer, 0), hide_uncapped, hide_cap)
+    hidden = scalar("MAXIMUM", hidden, compare("GREATER_THAN", first, value))
     delete = group.nodes.new("GeometryNodeDeleteGeometry")
     delete.domain = "FACE"
     group.links.new(source.outputs["Geometry"], delete.inputs["Geometry"])
     group.links.new(hidden, delete.inputs["Selection"])
-    geometry = delete.outputs["Geometry"]
+    flip = group.nodes.new("GeometryNodeFlipFaces")
+    group.links.new(delete.outputs["Geometry"], flip.inputs["Mesh"])
+    group.links.new(bottom, flip.inputs["Selection"])
+    geometry = flip.outputs["Mesh"]
 
     def attribute(name, data_type):
         node = group.nodes.new("GeometryNodeInputNamedAttribute")
@@ -415,16 +442,41 @@ def reveal_nodes(layers):
     height = source.outputs["Layer Height"]
     noise = group.nodes.new("ShaderNodeTexNoise")
     noise.inputs["Detail"].default_value = 1
-    group.links.new(group.nodes.new("GeometryNodeInputPosition").outputs["Position"], noise.inputs["Vector"])
+    position = group.nodes.new("GeometryNodeInputPosition").outputs["Position"]
+    group.links.new(position, noise.inputs["Vector"])
     group.links.new(scalar("DIVIDE", 0.8, width), noise.inputs["Scale"])
     shift = group.nodes.new("ShaderNodeSeparateXYZ")
     group.links.new(noise.outputs["Color"], shift.inputs[0])
-    wobble = scalar("MULTIPLY", scalar("MULTIPLY", width, 0.18), factor)
+    def multiply(a, b):
+        return scalar("MULTIPLY", a, b)
+
+    def add(a, b):
+        return scalar("ADD", a, b)
+
+    # Use bed-relative Z so revealing an upper range never adds a new foot.
+    coords = group.nodes.new("ShaderNodeSeparateXYZ")
+    group.links.new(position, coords.inputs[0])
+    z = scalar("DIVIDE", coords.outputs["Z"], height)
+    phase = add(multiply(z, 0.84), multiply(scalar("SINE", multiply(z, 0.21), 0), 0.6))
+    band = multiply(scalar("SINE", phase, 0), multiply(0.095, source.outputs["Z Banding"]))
+    fade = scalar("MAXIMUM", 0, scalar("SUBTRACT", 1, multiply(z, 0.5)))
+    foot = multiply(multiply(fade, fade), multiply(0.32, source.outputs["Elephant's Foot"]))
+    # Recess patches of bead surface without cutting open the joined mesh.
+    thin = scalar("MAXIMUM", 0, scalar("SUBTRACT", noise.outputs["Fac"], 0.50))
+    recess = multiply(thin, multiply(-0.38, source.outputs["Under-Extrusion"]))
+    displacement = multiply(multiply(width, factor), add(add(band, foot), recess))
+    normals = group.nodes.new("ShaderNodeSeparateXYZ")
+    group.links.new(group.nodes.new("GeometryNodeInputNormal").outputs[0], normals.inputs[0])
+    wobble = multiply(multiply(width, 0.18), multiply(factor, source.outputs["Surface Variation"]))
     offset = group.nodes.new("ShaderNodeCombineXYZ")
     for axis in ("X", "Y"):
-        group.links.new(scalar("MULTIPLY", scalar("SUBTRACT", shift.outputs[axis], 0.5), wobble),
-                        offset.inputs[axis])
-    droop = scalar("MULTIPLY", attribute(DROOP_ATTRIBUTE, "BOOLEAN")["Attribute"], -0.28)
+        roughness = multiply(scalar("SUBTRACT", shift.outputs[axis], 0.5), wobble)
+        group.links.new(add(roughness, multiply(normals.outputs[axis], displacement)), offset.inputs[axis])
+    # Vary unsupported sag smoothly along each span. Keep low strengths subtle.
+    sag = scalar("ADD", 0.32, scalar("MULTIPLY", noise.outputs["Fac"], 0.56))
+    sag = scalar("MULTIPLY", sag, scalar("ADD", 0.55, scalar("MULTIPLY", strength, 0.45)))
+    droop = scalar("MULTIPLY", attribute(DROOP_ATTRIBUTE, "BOOLEAN")["Attribute"],
+                   multiply(multiply(-1, source.outputs["Droop"]), sag))
     group.links.new(scalar("MULTIPLY", scalar("MULTIPLY", height, factor), droop), offset.inputs["Z"])
     deform = group.nodes.new("GeometryNodeSetPosition")
     group.links.new(geometry, deform.inputs["Geometry"])
@@ -700,7 +752,7 @@ def stitch(a, b, a_ids, b_ids, lower_z, upper_z, surface, anchors, roundover_lim
             surface.face(face)
 
 
-def footprint(paths, band, skin, thin, relative, width, exposed):
+def footprint(paths, band, skin, thin, relative, width, exposed, *, concentric=False):
     if abs(relative) >= 0.72:
         return [], []
     offsets = defaultdict(lambda: slicer.clip.PyclipperOffset(2, max(1, width * 0.004)))
@@ -718,7 +770,9 @@ def footprint(paths, band, skin, thin, relative, width, exposed):
         if distance < 1:
             continue
         end = slicer.clip.ET_CLOSEDLINE if path.closed else slicer.clip.ET_OPENROUND
-        offsets[distance, path.feature != slicer.INFILL].AddPath(path.points, slicer.clip.JT_ROUND, end)
+        # A concentric loop can be an intentional island at the reveal plane.
+        protected = path.feature != slicer.INFILL or (concentric and path.sparse and path.closed)
+        offsets[distance, protected].AddPath(path.points, slicer.clip.JT_ROUND, end)
     rings, anchors = [], []
     for (radius, protected), group in offsets.items():
         profiles = group.Execute(radius)
@@ -740,6 +794,35 @@ def footprint(paths, band, skin, thin, relative, width, exposed):
         anchors.extend(skin)
     union = slicer.polygon_op(rings)
     return [ring for ring in slicer.clip.CleanPolygons(union, max(1, width * 0.0025)) if len(ring) >= 3], anchors
+
+
+def seam_points(contours, mode, index):
+    from random import Random
+
+    rng = Random(index)
+    for ring in contours:
+        if not slicer.clip.Orientation(ring):
+            continue
+        segments = list(zip(ring, ring[1:] + ring[:1]))
+        if mode == "RANDOM":
+            lengths = [hypot(u - x, v - y) for (x, y), (u, v) in segments]
+            (x, y), (u, v) = rng.choices(segments, weights=lengths)[0]
+            t = rng.random()
+            yield x + t * (u - x), y + t * (v - y)
+            continue
+        # Choose the middle of a flat side even on a four-vertex box.
+        axis = 1 if mode == "REAR" else 0
+        limit = max(p[axis] for p in ring)
+        candidates = [p for p in ring if p[axis] == limit]
+        middle = sum(p[1 - axis] for p in candidates) / len(candidates)
+        point = min(candidates, key=lambda p: abs(p[1 - axis] - middle))
+        for a, b in segments:
+            if a[axis] == b[axis] == limit:
+                lo, hi = sorted((a[1 - axis], b[1 - axis]))
+                if lo <= middle <= hi:
+                    point = (middle, limit) if axis else (limit, middle)
+                    break
+        yield point
 
 
 def generate_steps(vertices, triangles, settings, mm_per_unit):
@@ -778,18 +861,41 @@ def generate_steps(vertices, triangles, settings, mm_per_unit):
                                                    slicer.clip.CT_DIFFERENCE)
 
     surface = Surface(1 / (slicer.SCALE * mm_per_unit), layers, getattr(settings, "weight_surface", None))
+    seams = {}
+    mode = getattr(settings, "seam_mode", "OFF")
+    if mode == "PAINTED" and not getattr(settings, "seam", None):
+        mode = "OFF"
+    if mode != "OFF" and settings.seam_size:
+        edges = getattr(settings, "layer_edges", None)
+        for index, (contours, _) in regions.items():
+            yield 0.95, "Locating seams"
+            z = (edges[index] + edges[index + 1]) / 2 if edges else (index + 0.5) * settings.layer_height
+            if mode == "PAINTED":
+                seams[index] = list(settings.seam.points(contours, z, width))
+            else:
+                seams[index] = list(seam_points(contours, mode, index))
+
     def model_section(nearby, relative):
         exposed = (nearby == 0 and relative < 0) or (nearby == layers - 1 and relative > 0)
-        return footprint(by_layer[nearby], bands.get(nearby, ()), skins.get(nearby, ()),
-                         thin_sections.get(nearby, ()), relative, width, exposed)
+        rings, anchors = footprint(by_layer[nearby], bands.get(nearby, ()), skins.get(nearby, ()),
+                                   thin_sections.get(nearby, ()), relative, width, exposed,
+                                   concentric=settings.pattern == "CONCENTRIC")
+        if nearby in seams and abs(relative) < 0.5:
+            radius = width * settings.seam_size * sqrt(1 - 4 * relative ** 2)
+            for x, y in seams[nearby]:
+                rings.append([(round(x + radius * cos(i * pi / 6)), round(y + radius * sin(i * pi / 6)))
+                              for i in range(12)])
+        return rings, anchors
 
     samples = int(getattr(settings, "profile_samples", PROFILE_SAMPLES))
+    edges = getattr(settings, "layer_edges", None)
+    edges = [slicer.units(z) for z in edges] if edges else None
     support_share = 0.012 if supports else 0
     yield from loft_sections(surface, width, height, layers, model_section, joins, unsupported,
-                             0.95, 0.039 - support_share, samples)
+                             0.95, 0.039 - support_share, samples, edges)
     for path in paths:
         if path.feature == slicer.WEB:
-            add_strand(surface, path, width, height)
+            add_strand(surface, path, width, height, edges)
 
     if supports:
         surface.mesh.support_start = len(surface.mesh.starts)
@@ -803,13 +909,13 @@ def generate_steps(vertices, triangles, settings, mm_per_unit):
             return area, area
 
         yield from loft_sections(surface, width, height, support_top, support_section, {}, {},
-                                 0.989 - support_share, support_share, samples)
+                                 0.989 - support_share, support_share, samples, edges)
     if not surface.mesh.starts:
         raise slicer.SliceError("The print settings produced no continuous surface.")
     return surface.mesh, layers, narrow
 
 
-def loft_sections(surface, width, height, count, profile, joins, unsupported, start, share, samples):
+def loft_sections(surface, width, height, count, profile, joins, unsupported, start, share, samples, edges=None):
     prior, prior_ids, prior_height, prior_anchors = [], [], -height, []
     layers = surface.layer_stride - 1
     profile_samples = tuple((i + 0.37) / samples - 0.5 for i in range(samples))
@@ -817,7 +923,11 @@ def loft_sections(surface, width, height, count, profile, joins, unsupported, st
         unsupported_rings = unsupported.get(min(layers - 1, max(0, index)))
         surface.unsupported = Region(unsupported_rings) if unsupported_rings else None
         for sample, anchor in enumerate(profile_samples):
-            z = (index + 0.5 + anchor) * height
+            if edges:
+                i = min(count - 1, max(0, index))
+                z = edges[i] + (index - i + 0.5 + anchor) * (edges[i + 1] - edges[i])
+            else:
+                z = (index + 0.5 + anchor) * height
             yield start + share * (index + 1) / (count + 2), "Joining rounded print boundaries"
             rings = []
             anchors = []
@@ -852,13 +962,17 @@ def loft_sections(surface, width, height, count, profile, joins, unsupported, st
             surface.check_budget()
 
 
-def add_strand(surface, path, width, height):
+def add_strand(surface, path, width, height, edges):
     a, b = path.points[0], path.points[-1]
     dx, dy = b[0] - a[0], b[1] - a[1]
     length = hypot(dx, dy)
     radius = width * 0.065
     normal = (-dy / length * radius, dx / length * radius)
-    z = (path.layer + 0.5) * height
+    if edges:
+        height = edges[path.layer + 1] - edges[path.layer]
+        z = edges[path.layer] + height / 2
+    else:
+        z = (path.layer + 0.5) * height
     weight = min(surface.weight((*[p / slicer.SCALE for p in end], z / slicer.SCALE)) for end in (a, b))
     if weight < path.activation:
         return

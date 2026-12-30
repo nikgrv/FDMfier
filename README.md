@@ -20,12 +20,19 @@ FDMfier makes a closed mesh look like it came off an FDM printer. Set the layer
 height, walls, and infill, then add supports or a little stringing. Generate
 creates a render-ready preview at the source model’s size and position.
 
-[Read what’s new in 1.2.0](docs/releases/1.2.0.md).
+[Read what’s new in 1.3.0](docs/releases/1.3.0.md).
 
 ## Download
 
-Requires **Blender 5.2 LTS or later**. Choose the unified ZIP or a platform ZIP
-from the latest release. [GitHub Releases](https://github.com/nikgrv/FDMfier/releases/latest)
+Requires **Blender 5.2 LTS or later**.
+
+### Blender Extensions
+
+Open **Edit → Preferences → Get Extensions**. Allow online access if prompted, search for **FDMfier** and click **Install**. To upgrade, click **Refresh Remote**, then **Update** next to FDMfier when an update is available. [View FDMfier on Blender Extensions](https://extensions.blender.org/add-ons/fdmfier/)
+
+### GitHub ZIP
+
+Download the unified ZIP or the package for your platform from [GitHub Releases](https://github.com/nikgrv/FDMfier/releases/latest). To install or upgrade, open **Edit → Preferences → Add-ons**, choose **Install from Disk** in the menu and select the ZIP. Enable FDMfier if needed.
 
 | Platform | ZIP suffix | Blender’s Python version |
 | --- | --- | --- |
@@ -34,19 +41,14 @@ from the latest release. [GitHub Releases](https://github.com/nikgrv/FDMfier/rel
 | Linux x64 | `linux_x64.zip` | 3.13 or 3.14 |
 | Intel Mac | `macos_x64.zip` | 3.13, via a compatible custom Blender build |
 
-1. Open **Edit → Preferences → Add-ons**, open the menu, and choose **Install from Disk**.
-2. Select the downloaded ZIP and enable **FDMfier** if needed.
-
 ## Quick start
 
 1. In Object Mode, select a closed mesh and open the 3D Viewport sidebar with
    **N**. Choose **FDMfier**.
 2. Set the layer height, wall count, and infill, then click **Generate**. The
    result is ready to render in place, and the source object is hidden.
-3. Adjust **Visible Layers** or **Imperfections** live. To change slicing
-   settings or update an existing preview after upgrading, click **Regenerate**.
-4. Assign materials to the preview in **Material Properties**. **Remove
-   Preview** restores the source.
+3. Drag **First Layer** and **Last Layer** to reveal a section of the print. Choose a filament and adjust **Imperfections** live.
+4. Click **Hide Generated Model** to change print settings, then **Regenerate**. **Remove Preview** restores the source.
 
 [Full usage guide](docs/USAGE.md)
 
@@ -67,7 +69,7 @@ from the latest release. [GitHub Releases](https://github.com/nikgrv/FDMfier/rel
 
 Choose each surface pattern independently, then regenerate the preview.
 
-![FDMfier’s Gyroid, Cubic, Cross 3D, Adaptive Cubic, Hilbert Curve, Archimedean Chords, and Octagram Spiral rendered in Blender](docs/images/patterns_1_0_10.png)
+![Ten orange cutaway spheres comparing Lines, Parallel Lines, Grid, Triangles, Concentric, Honeycomb, Gyroid, Cubic, Cross 3D and Adaptive Cubic](docs/images/infill_examples.png)
 
 | Infill | Top and bottom surfaces |
 | --- | --- |
@@ -78,7 +80,11 @@ Adaptive Cubic makes smaller cells near model surfaces and larger cells inside.
 Its density sets the finest cell spacing. Cross 3D uses FDMfier’s own fractal
 construction, so its paths can differ from Cura’s.
 
+Choose **Advanced → Adaptivity** to control the interior spacing of Adaptive Cubic. At zero, the pattern matches Cubic.
+
 ## Adjust the print
+
+Choose Fixed, Adaptive or Weight Paint under **Layer Mode**. Preview variable layers before generating. Blue contours show thicker layers and red contours show finer detail.
 
 | Control | What you can change |
 | --- | --- |
@@ -86,7 +92,7 @@ construction, so its paths can differ from Cura’s.
 | Imperfections | Surface variation, stringing, and droop, with an optional vertex group mask and invert control |
 | Supports | Standard or Tree, an overhang angle threshold, and Build Plate Only |
 | Bed adhesion | Skirt loops and offset, or brim width |
-| Live preview | Visible Layers and Imperfections in viewport and render |
+| Live preview | First Layer, Last Layer and Imperfections in viewport and render |
 | Performance | Profile Samples · 4 for Draft, 7 for Balanced, 10 for the original detail (default) |
 | Preparation | Lay on Selected Face, Auto Orient, a vertex estimate, and Repair / Remesh Copy |
 
@@ -101,9 +107,9 @@ update immediately. Default settings use a **70 mm simulated print size**,
 
 Generation connects neighboring extrusions into a continuous shell with
 rounded layer ridges. The selected wall count sets the shell thickness, while
-spaces between sparse infill tracks remain hollow. **Generate** uses the
-source’s active material. **Regenerate** keeps the materials assigned to
-the preview, including the separate support material slot.
+spaces between sparse infill tracks remain hollow. **Transfer Face Materials** is on by default. Supports have a separate material slot.
+
+Choose **PLA**, **PETG**, **Silk**, **Matte** or **Translucent** per slot. Silk blends two editable colors across each layer. Adjust colors and SSS in the sidebar or open the editable shader group in Blender’s Shader Editor.
 
 FDMfier creates visual replicas for renders. Use a dedicated slicer to prepare
 printer toolpaths and G-code. The input should be a closed mesh solid. See the
@@ -121,7 +127,7 @@ In a separate [1.2.0 benchmark](docs/releases/1.2.0.md), generating a 70 mm Gyro
 
 ## Performance improvements
 
-FDMfier 1.2.0 uses NumPy to speed up preview generation. The default **10 profile samples** preserve rounded layer lines and fused walls for translucent renders. For complex models, choose **4 (Draft)** or **7 (Balanced)** under **Performance → Profile Samples** to generate a smaller mesh.
+FDMfier 1.2.0 uses NumPy to speed up preview generation. The default **10 profile samples** preserve rounded layer lines and fused walls for translucent renders. For complex models, choose **4 (Draft)** or **7 (Balanced)** under **Advanced → Profile Samples** to generate a smaller mesh.
 
 | Approach | Benchy generation time | What we learned |
 | --- | ---: | --- |
@@ -147,3 +153,4 @@ Made by **Nikita Goryainov — nik.grv**. Licensed under **GPL-3.0-or-later**.
 Thanks to [@wonderrozz-coder](https://github.com/wonderrozz-coder) for diagnosing and testing the [Linux Python 3.14 installation fix](https://github.com/nikgrv/FDMfier/issues/1).
 
 FDMfier uses [NumPy](https://numpy.org/) bundled with Blender for mesh generation and [pyclipper](https://github.com/fonttools/pyclipper) for polygon clipping and offsets.
+

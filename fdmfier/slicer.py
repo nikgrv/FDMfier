@@ -95,12 +95,14 @@ def check_cancel(cancelled):
         raise SliceError("Print preview generation cancelled.")
 
 
-def section_steps(vertices, triangles, height):
+def section_steps(vertices, triangles, height, edges=None):
     top = max(vertex[2] for vertex in vertices)
-    count = ceil(top / height - 1e-9)
+    count = len(edges) - 1 if edges else ceil(top / height - 1e-9)
     if count < 1 or count > MAX_LAYERS:
         raise SliceError(f"Preview requires 1–{MAX_LAYERS} layers. Increase Layer Height or reduce Target Size.")
     levels = [(layer * height + min((layer + 1) * height, top)) / 2 for layer in range(count)]
+    if edges:
+        levels = [(a + b) / 2 for a, b in zip(edges, edges[1:])]
     # Nudge planes through vertices toward the upper side. Intersections use a
     # half-open edge convention to handle horizontal faces consistently.
     levels = [level + 1e-8 for level in levels]
@@ -198,7 +200,7 @@ def honeycomb(polygons, width, density):
     return clip_lines(sorted(edges), polygons)
 
 
-def fill_paths(region, pattern, density, width, index, height=0, adaptive=None, pattern_bounds=None, *, detailed=False):
+def fill_paths(region, pattern, density, width, index, height=0, adaptive=None, pattern_bounds=None, *, detailed=False, center=None):
     if not region or density <= 0:
         return
     if pattern == "CONCENTRIC":
@@ -209,16 +211,16 @@ def fill_paths(region, pattern, density, width, index, height=0, adaptive=None, 
         for line in honeycomb(region, width, density):
             yield line, False
         return
+    z = (index + 0.5) * height if center is None else center
     if pattern == "CUBIC":
         for angle in (pi / 2, 7 * pi / 6, 11 * pi / 6):
-            for line in hatch(region, 3 * width / density, angle, (index + 0.5) * height / sqrt(2)):
+            for line in hatch(region, 3 * width / density, angle, z / sqrt(2)):
                 yield line, False
         return
     if pattern in {"GYROID", "CROSS_3D", "ADAPTIVE_CUBIC", "HILBERT", "ARCHIMEDEAN", "OCTAGRAM"}:
         from . import patterns
 
         area = pattern_bounds or bounds(region)
-        z = (index + 0.5) * height
         if pattern == "GYROID":
             lines = patterns.gyroid(area, width, density, z, detailed=detailed)
         elif pattern == "CROSS_3D":
@@ -268,7 +270,7 @@ def inside(point, polygons):
 
 
 def support_steps(layers, width, height, tree, angle, flat_faces, *, build_plate_only=False, tip_spacing=0,
-                  support_regions=None):
+                  support_regions=None, centers=None):
     """Route sampled overhangs downward, anchoring routes to the bed or lower shelves."""
     natural_spacing = max(width * 6, units(2))
     spacing = max(natural_spacing, tip_spacing)
@@ -285,6 +287,8 @@ def support_steps(layers, width, height, tree, angle, flat_faces, *, build_plate
     for index in range(2, count):
         update = 0.77 + 0.05 * index / count, "Finding overhangs"
         yield update
+        if centers:
+            allowance = round((centers[index] - centers[index - 1]) * tan(angle * pi / 180))
         overhang = polygon_op(layers[index], offset(layers[index - 1], allowance), clip.CT_DIFFERENCE)
         overhang = polygon_op(overhang + flat_faces.get(index, []))
         overhang = polygon_op(overhang, forbidden[index - 2], clip.CT_DIFFERENCE)
@@ -332,6 +336,8 @@ def support_steps(layers, width, height, tree, angle, flat_faces, *, build_plate
             raise SliceError(f"Support routing exceeded {MAX_SUPPORT_SAMPLES:,} branch-layer steps. Increase Support Spacing or Layer Height.")
         parents = {}
         parent_radii = {}
+        if centers and index:
+            height = centers[index] - centers[index - 1]
         step = min(height, width // 2)
         for number, (point, load) in enumerate(sorted(active.items())):
             if number and number % 128 == 0:
@@ -442,13 +448,15 @@ def web_paths(layer, index, width):
         yield Path(points, index, WEB, activation=threshold)
 
 
-def flat_overhang_steps(vertices, triangles, layers, layer_height):
+def flat_overhang_steps(vertices, triangles, layers, layer_height, edges=None):
     """Include horizontal undersides even when the slope allowance covers them."""
     from bisect import bisect_right
 
     top = max(point[2] for point in vertices)
     midpoints = [(i * layer_height + min((i + 1) * layer_height, top)) / 2 + 1e-8
                  for i in range(len(layers))]
+    if edges:
+        midpoints = [(a + b) / 2 + 1e-8 for a, b in zip(edges, edges[1:])]
     faces = defaultdict(list)
     for number, triangle in enumerate(triangles):
         if number % 128 == 0:
@@ -505,7 +513,9 @@ def simplify_wall(contour, tolerance):
 
 def generate_steps(vertices, triangles, settings, solid_regions=None, *, support_regions=None):
     """Yield progress between slicing steps and return the finished paths."""
-    layers = yield from section_steps(vertices, triangles, settings.layer_height)
+    edges = getattr(settings, "layer_edges", None)
+    layers = yield from section_steps(vertices, triangles, settings.layer_height, edges)
+    centers = [units((a + b) / 2) for a, b in zip(edges, edges[1:])] if edges else None
     width = max(1, units(settings.width))
     height = units(settings.layer_height)
     paths = []
@@ -516,11 +526,15 @@ def generate_steps(vertices, triangles, settings, solid_regions=None, *, support
         units(max(vertex[0] for vertex in vertices)), units(max(vertex[1] for vertex in vertices)),
     )
     adaptive = None
-    if settings.pattern == "ADAPTIVE_CUBIC" and 0 < settings.density < 100:
+    infill_pattern = settings.pattern
+    adaptivity = getattr(settings, "adaptivity", 0.75)
+    if infill_pattern == "ADAPTIVE_CUBIC" and adaptivity == 0:
+        infill_pattern = "CUBIC"
+    if infill_pattern == "ADAPTIVE_CUBIC" and 0 < settings.density < 100:
         from .patterns import AdaptiveCubic
 
         yield 0.35, "Building adaptive cubic cells"
-        adaptive = AdaptiveCubic(vertices, triangles, width, settings.density / 100)
+        adaptive = AdaptiveCubic(vertices, triangles, width, settings.density / 100, adaptivity)
         yield from adaptive.build_steps()
 
     solid_mode = solid_regions is not None
@@ -585,7 +599,7 @@ def generate_steps(vertices, triangles, settings, solid_regions=None, *, support
         for region, pattern, fill, top_skin, sparse_fill in (
             (bottom, settings.bottom_pattern, 1, False, False),
             (top, settings.top_pattern, 1, True, False),
-            (sparse, "LINES" if density == 1 else settings.pattern, density, False, density < 1),
+            (sparse, "LINES" if density == 1 else infill_pattern, density, False, density < 1),
         ):
             if region and region is not sparse and pattern != "CONCENTRIC":
                 # Close the gaps left by clipped hatch ends. Inset the
@@ -594,15 +608,17 @@ def generate_steps(vertices, triangles, settings, solid_regions=None, *, support
                     add(Path(contour, index, INFILL, True, top_skin=top_skin))
                 region = offset(region, -round(width * 0.32))
             for line, closed in fill_paths(region, pattern, fill, width, index, height,
-                                           adaptive, pattern_bounds, detailed=solid_mode):
+                                           adaptive, pattern_bounds, detailed=solid_mode,
+                                           center=centers[index] if centers else None):
                 add(Path(line, index, INFILL, closed, top_skin=top_skin, sparse=sparse_fill))
 
     if settings.supports != "OFF":
-        flats = yield from flat_overhang_steps(vertices, triangles, layers, settings.layer_height)
+        flats = yield from flat_overhang_steps(vertices, triangles, layers, settings.layer_height, edges)
         for item in support_steps(layers, width, height, settings.supports == "TREE",
                                   min(89.9, getattr(settings, "support_angle", 45)),
                                   flats, build_plate_only=settings.build_plate_only,
-                                  tip_spacing=units(settings.support_spacing), support_regions=support_regions):
+                                  tip_spacing=units(settings.support_spacing), support_regions=support_regions,
+                                  centers=centers):
             if isinstance(item, Path):
                 add(item)
             else:

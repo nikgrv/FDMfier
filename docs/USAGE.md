@@ -4,18 +4,19 @@
    open the **FDMfier** tab.
 2. Set the print options and click **Generate**. The render-ready preview
    appears in place with the source hidden.
-3. Use **Visible Layers** or **Imperfections** to adjust the preview live.
-   Use **Regenerate** after changing print settings or updating an existing
-   preview after upgrading FDMfier.
-4. Assign materials in **Material Properties** and render the preview directly.
-   **Remove Preview** restores the source.
+3. Set **First Layer** and **Last Layer** to inspect a closed slice of the print. Adjust **Imperfections** and choose a filament for each material slot.
+4. Click **Hide Generated Model** to edit the source and print settings. **Show Generated Model** returns to the existing preview. **Regenerate** rebuilds it. **Remove Preview** deletes the preview and restores the source.
 
 ## Print settings
+
+- **Layer Mode** offers Fixed, Adaptive and Weight Paint. Adaptive uses thinner layers on shallow slopes. In Weight Paint, select a vertex group. Higher weights produce thinner layers. Preview the contours before generating. Blue means coarse and red means fine. Blender’s X-Ray toggle shows hidden contours.
+- **Advanced** includes extrusion width, material transfer, seam placement, profile samples and, for Adaptive Cubic, Adaptivity. Zero gives uniform Cubic. The default is 75%. Higher values allow larger cells inside the print.
+- **Seam Mode** offers Off, Aligned, Rear, Random and Painted. For Painted, select a vertex group to mark the preferred join. Adjust Seam Size and regenerate.
 
 - **Simulated Print Size** sets the longest dimension used to calculate slicing
   detail and defaults to 70 mm. The finished preview is scaled back to the source's
   scene size. World Z is the build direction.
-- **Performance → Profile Samples** sets how many cross-sections shape each bead.
+- **Advanced → Profile Samples** sets how many cross-sections shape each bead.
   Choose **4** for a draft, **7** for balanced detail, or **10** for the default
   profile. Lower values make smaller meshes while preserving wall count and layer
   height. Click **Regenerate** to apply the change.
@@ -46,15 +47,9 @@
   surfaces, and air gaps between sparse infill tracks. Assign a translucent
   material directly to the preview. The status bar shows generation progress.
   Press **Esc** to cancel.
-- **Visible Layers** works in the sidebar and the Geometry Nodes modifier.
-  Partial reveals show a closed cross-section with the infill and air gaps
-  visible. The slider uses the generated mesh in viewport and render.
-- **Imperfections** adds mild surface variation, stringing, and sag along
-  unsupported edges. Select a vertex group to limit the effect and regenerate
-  after editing the group or switching its invert toggle.
-- Generate uses the source's active material. Regenerate keeps the preview's
-  material. Standard and Tree supports use a separate material slot.
-- **Remove Preview** is next to Regenerate and brings the source back.
+- **More Imperfections** controls Surface Variation, Stringing, Droop, Z Banding, Elephant’s Foot and Under-Extrusion. Set the master slider to zero to disable all six without losing the mix.
+- **Transfer Face Materials** is enabled by default. Each generated face inherits the closest source face’s material. Supports have their own slot.
+- **Filament** offers PLA, PETG, Silk, Matte and Translucent. Select a slot, choose a finish and adjust Color and SSS. Silk blends two editable colors across each layer. To inspect the shader, select its group in the Shader Editor and press Tab.
 - When supports are enabled, **Overhang Angle** measures the minimum angle
   from vertical. Horizontal undersides are 90°. Tree branches share trunks
   that taper gradually toward the bed and widen as they carry more tips.
@@ -68,6 +63,16 @@ A value of 0 uses automatic spacing. Obstructed overhangs may receive partial co
 printer toolpaths or G-code. For dense previews, increase layer height or
 extrusion width if generation reaches a geometry budget.
 
+## Install or upgrade
+
+### Blender Extensions
+
+Open **Edit → Preferences → Get Extensions**. Allow online access if prompted, search for **FDMfier** and click **Install**. To upgrade, click **Refresh Remote**, then **Update** next to FDMfier when an update is available. [View FDMfier on Blender Extensions](https://extensions.blender.org/add-ons/fdmfier/)
+
+### GitHub ZIP
+
+Download the unified ZIP or the package for your platform from [GitHub Releases](https://github.com/nikgrv/FDMfier/releases/latest). To install or upgrade, open **Edit → Preferences → Add-ons**, choose **Install from Disk** in the menu and select the ZIP. Enable FDMfier if needed.
+
 ## Build and verify
 
 From the workspace root, using Blender 5.2 or later as `blender`:
@@ -75,7 +80,7 @@ From the workspace root, using Blender 5.2 or later as `blender`:
 ```sh
 blender -b --command extension build --source-dir ./fdmfier --output-dir . --split-platforms
 export BLENDER_USER_RESOURCES="$(mktemp -d)"
-blender -b --command extension install-file -r user_default -e ./FDMfier-1.2.0-macos_arm64.zip
+blender -b --command extension install-file -r user_default -e ./FDMfier-1.3.0-macos_arm64.zip
 blender -b --python-exit-code 1 --python tests/smoke.py
 blender -b --python-exit-code 1 --python tests/infill.py
 blender -b --python-exit-code 1 --python tests/solid.py
@@ -94,3 +99,4 @@ hull across all infill patterns.
 blender -b --python-exit-code 1 --python tests/benchy.py -- /path/to/3DBenchy.stl
 blender -b --python-exit-code 1 --python tests/benchy.py -- /path/to/3DBenchy.stl --all-patterns
 ```
+

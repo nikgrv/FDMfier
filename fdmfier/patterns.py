@@ -139,11 +139,19 @@ def cross_3d(area, width, density, z):
 class AdaptiveCubic:
     """Subdivide tilted cubes close to the source surface, up to the base density."""
 
-    def __init__(self, vertices, triangles, width, density):
+    def __init__(self, vertices, triangles, width, density, adaptivity=0.75):
         self.basis = np.array([(sqrt(2 / 3) * cos(a), sqrt(2 / 3) * sin(a), 1 / sqrt(3))
                                for a in (0, 2 * pi / 3, 4 * pi / 3)])
         self.cell = 3 * width / density * sqrt(2 / 3)
         points = np.asarray(vertices) * SCALE
+        # Keep the fine surface band proportional to the part on small prints.
+        # Limit this relaxation to the last split so large cells cannot swallow
+        # the shell or narrow features higher in the tree.
+        thickness = np.ptp(points, axis=0).min()
+        radius = sqrt(3) * self.cell
+        fine_band = min(radius * 0.42, thickness * 0.12)
+        self.fine_distance = (radius + adaptivity * (fine_band - radius)) / SCALE
+        self.adaptivity = adaptivity
         rotated = points @ self.basis.T
         self.low = np.floor(rotated.min(axis=0) / self.cell).astype(int)
         span = max(1, ceil(float(np.max(rotated.max(axis=0) / self.cell - self.low))))
@@ -158,7 +166,9 @@ class AdaptiveCubic:
             low, span = pending.pop()
             center = (np.asarray(low) + span / 2) * self.cell
             _, _, _, distance = self.tree.find_nearest(Vector(center @ self.basis / SCALE))
-            near_surface = distance is not None and distance <= sqrt(3) * span * self.cell / (2 * SCALE)
+            radius = sqrt(3) * span * self.cell / (2 * SCALE)
+            threshold = self.fine_distance if span == 2 else radius * (1.5 - 0.5 * self.adaptivity)
+            near_surface = distance is not None and distance <= threshold
             if span > 1 and (span > 8 or near_surface):
                 half = span // 2
                 pending.extend(((low[0] + x, low[1] + y, low[2] + z), half)
