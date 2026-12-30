@@ -8,7 +8,7 @@ Turn a Blender mesh into a render-ready FDM print with rounded layer lines, patt
 [![Blender 5.2 or later](https://img.shields.io/badge/Blender-5.2%2B-e87d0d?logo=blender&logoColor=white)](#download)
 [![GitHub downloads](https://img.shields.io/github/downloads/nikgrv/FDMfier/total?label=GitHub%20downloads&color=475569)](https://github.com/nikgrv/FDMfier/releases)
 [![Blender Extensions downloads](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fnikgrv%2FFDMfier%2Fbadges%2Fdownloads.json&query=%24.downloads&label=Blender%20Extensions%20downloads&logo=blender&color=orange)](https://extensions.blender.org/add-ons/fdmfier/)
-[![GPL v3 or later](https://img.shields.io/badge/license-GPL--3.0--or--later-475569)](LICENSE)
+[![Software license: GPL v3 or later](https://img.shields.io/badge/license-GPL--3.0--or--later-475569)](LICENSE)
 
 **[Download the latest release](https://github.com/nikgrv/FDMfier/releases/latest)** · **[Blender Extensions](https://extensions.blender.org/add-ons/fdmfier/)** · **[Usage guide](docs/USAGE.md)** · **[Changelog](CHANGELOG.md)**
 
@@ -53,6 +53,19 @@ Download the unified ZIP or the package for your platform from [GitHub Releases]
 [Full usage guide](docs/USAGE.md)
 
 ## Print examples
+
+<table>
+<tr>
+<td width="50%"><a href="docs/images/benchy-blue.jpg"><img src="docs/images/benchy-blue.jpg" alt="Blue translucent Benchy with glowing layer lines" width="100%"></a></td>
+<td width="50%"><a href="docs/images/fir-green.jpg"><img src="docs/images/fir-green.jpg" alt="Green fir ornament with spiraling ridges" width="100%"></a></td>
+</tr>
+<tr>
+<td width="50%"><a href="docs/images/lantern-amber.jpg"><img src="docs/images/lantern-amber.jpg" alt="Amber lantern with a glowing honeycomb interior" width="100%"></a></td>
+<td width="50%"><a href="docs/images/spinning-top.jpg"><img src="docs/images/spinning-top.jpg" alt="Orange spinning top with visible horizontal layers" width="100%"></a></td>
+</tr>
+</table>
+
+Example renders © 2026 Nikita Goryainov. All rights reserved. [Render licensing](docs/images/LICENSE.md)
 
 <table>
 <tr>
@@ -148,7 +161,7 @@ Have an idea for making generation faster or using less memory? Feel free to sug
 
 ## Credits
 
-Made by **Nikita Goryainov — nik.grv**. Licensed under **GPL-3.0-or-later**.
+Made by **Nikita Goryainov — nik.grv**. The software is licensed under [GPL-3.0-or-later](LICENSE). [Example renders are excluded](docs/images/LICENSE.md).
 
 Thanks to [@wonderrozz-coder](https://github.com/wonderrozz-coder) for diagnosing and testing the [Linux Python 3.14 installation fix](https://github.com/nikgrv/FDMfier/issues/1).
 
